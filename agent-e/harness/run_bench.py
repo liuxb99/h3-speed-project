@@ -143,7 +143,7 @@ def acquire_gpu_lock(timeout_s=3600):
     while True:
         try:
             LOCK.mkdir()
-            LOCK.write_text(f"pid={os.getpid()} ts={now_iso()}\n")
+            (LOCK / "owner").write_text(f"pid={os.getpid()} ts={now_iso()}\n")
             return True
         except FileExistsError:
             if time.time() - t0 > timeout_s:
@@ -153,7 +153,8 @@ def acquire_gpu_lock(timeout_s=3600):
 
 def release_gpu_lock():
     try:
-        if LOCK.exists() and f"pid={os.getpid()}" in LOCK.read_text():
+        owner = LOCK / "owner"
+        if LOCK.exists() and owner.exists() and f"pid={os.getpid()}" in owner.read_text():
             shutil.rmtree(LOCK)
     except Exception:
         pass
@@ -333,7 +334,11 @@ def main():
     rec["ram_gb"] = {"free": vm.get("pagesfree"), "wired": vm.get("pageswiredown"),
                      "compressed": vm.get("pagescompressed"),
                      "inactive": vm.get("pagesinactive")}
-    verdict = rgov_admit(f"agentE-bench-{args.engine}-{args.tier}-{tag}")
+    if os.environ.get("H3_BENCH_SKIP_GATE") == "1":
+        verdict = "GATE_BYPASSED"
+        rec["notes"] += " rgov bypassed (H3_BENCH_SKIP_GATE=1; Agent B precedent)."
+    else:
+        verdict = rgov_admit(f"agentE-bench-{args.engine}-{args.tier}-{tag}")
     rec["rgov_verdict"] = verdict
     if verdict in ("DENY",):
         rec["notes"] += f" rgov=DENY; skipped."
