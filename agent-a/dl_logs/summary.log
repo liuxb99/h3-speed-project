@@ -1,0 +1,7 @@
+SIZEMISMATCH FL2VA/tokenizer/tokenizer.json got=7032403 want=7038848
+6.7M	/Users/cyliu99/AI/h3-metal/MiniMax-H3
+OK FastH3-4step/transformer/config.json 546
+OK FastH3-4step/transformer/diffusion_pytorch_model-00002-of-00014.safetensors 5318721256
+OK FastH3-4step/transformer/diffusion_pytorch_model-00001-of-00014.safetensors 5331008552
+OK FastH3-4step/transformer/diffusion_pytorch_model-00003-of-00014.safetensors 5318721248
+OK FastH3-4step/transformer/diffusion_pytorch_model-00004-of-00014.safetensors 4875566048

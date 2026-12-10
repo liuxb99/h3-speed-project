@@ -1,0 +1,53 @@
+rm -f h3 h3_tests h3_metal_tests h3_bf16_tests h3_tokenizer_tests \
+		h3_text_tests h3_real_prompt_test h3_real_dit_block_test \
+	h3_vsa_tests \
+		h3_audio_gpu_tests h3_real_audio_vae_test h3_real_audio_encoder_test \
+		h3_av_mux_test \
+		h3_real_video_encoder_test h3_real_qwen_vision_test \
+		h3_real_multimodal_text_test h3_real_ref_video_text_test \
+		h3_real_dit_schedule_test h3_real_dit_test h3_semantic_dit_test \
+		h3_real_video_vae_test h3_semantic_vae_test \
+	h3_dit_bench h3_dit_bench_864 \
+	libh3.a *.o *.d tests/*.o tests/*.d
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c main.c -o main.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_cli.c -o h3_cli.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -Wno-conversion -Wno-variadic-macro-arguments-omitted -I. -c linenoise.c -o linenoise.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3.c -o h3.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_host.c -o h3_host.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_safetensors.c -o h3_safetensors.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_weights.c -o h3_weights.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_text_encoder.c -o h3_text_encoder.o
+h3.c:1889:70: warning: implicit conversion from 'long' to 'double' may lose precision [-Wimplicit-int-float-conversion]
+ 1889 |                 (post_t1.tv_sec - post_t0.tv_sec) + (post_t1.tv_nsec - post_t0.tv_nsec) * 1e-9);
+      |                                                      ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~~  ~
+h3.c:1889:33: warning: implicit conversion from '__darwin_time_t' (aka 'long') to 'double' may lose precision [-Wimplicit-int-float-conversion]
+ 1889 |                 (post_t1.tv_sec - post_t0.tv_sec) + (post_t1.tv_nsec - post_t0.tv_nsec) * 1e-9);
+      |                  ~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~  ~
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_dit_schedule.c -o h3_dit_schedule.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_dit.c -o h3_dit.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_video_vae.c -o h3_video_vae.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_video_encoder.c -o h3_video_encoder.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_audio_vae.c -o h3_audio_vae.o
+h3_video_vae.c:16:108: warning: implicit conversion from 'long' to 'double' may lose precision [-Wimplicit-int-float-conversion]
+   16 | static double vprof_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+      |                                                                                                          ~~^~~~~~~ ~
+h3_video_vae.c:16:97: warning: implicit conversion from '__darwin_time_t' (aka 'long') to 'double' may lose precision [-Wimplicit-int-float-conversion]
+   16 | static double vprof_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+      |                                                                                               ~~^~~~~~ ~
+h3_video_vae.c:214:58: warning: implicit conversion loses integer precision: 'const size_t' (aka 'const unsigned long') to 'uint32_t' (aka 'unsigned int') [-Wshorten-64-to-32]
+  213 |                 ok = h3_gpu_cast_f32_to_bf16(vae->gpu, converted[i],
+      |                      ~~~~~~~~~~~~~~~~~~~~~~~
+  214 |                                              *owners[i], counts[i]);
+      |                                                          ^~~~~~~~~
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_ffmpeg.c -o h3_ffmpeg.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_terminal.c -o h3_terminal.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_vision_encoder.c -o h3_vision_encoder.o
+2 warnings generated.
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -I. -c h3_multimodal.c -o h3_multimodal.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -fobjc-arc -I. -c h3_metal.m -o h3_metal.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -fobjc-arc -I. -c h3_gpu.m -o h3_gpu.o
+clang -std=c11 -O3 -MMD -MP -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion -D_DARWIN_C_SOURCE -fobjc-arc -I. -c h3_tokenizer.m -o h3_tokenizer.o
+3 warnings generated.
+clang -o h3 main.o h3_cli.o linenoise.o h3.o h3_host.o h3_safetensors.o h3_weights.o h3_text_encoder.o h3_dit_schedule.o h3_dit.o h3_video_vae.o h3_video_encoder.o h3_audio_vae.o h3_ffmpeg.o h3_terminal.o h3_vision_encoder.o h3_multimodal.o h3_metal.o h3_gpu.o h3_tokenizer.o -framework Foundation -framework Metal -framework MetalPerformanceShaders -framework MetalPerformanceShadersGraph -framework Accelerate -licucore -lm
+ar rcs libh3.a h3.o h3_host.o h3_safetensors.o h3_weights.o h3_text_encoder.o h3_dit_schedule.o h3_dit.o h3_video_vae.o h3_video_encoder.o h3_audio_vae.o h3_ffmpeg.o h3_terminal.o h3_vision_encoder.o h3_multimodal.o h3_metal.o h3_gpu.o h3_tokenizer.o
+make_rc=0
