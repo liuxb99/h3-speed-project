@@ -1,0 +1,5 @@
+!open off
+!show off
+!output /Users/cyliu99/AI/h3-speed-project-20261210/agent-a/runs/t1_official/output
+A red fox picks its way along a fallen mossy log through a misty forest at dawn, pauses to sniff the air, then leaps down into the ferns. Cinematic, shallow depth of field, drifting fog, birdsong.
+A red fox picks its way along a fallen mossy log through a misty forest at dawn, pauses to sniff the air, then leaps down into the ferns. Cinematic, shallow depth of field, drifting fog, birdsong.

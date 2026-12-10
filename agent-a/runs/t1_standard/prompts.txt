@@ -1,0 +1,5 @@
+!open off
+!show off
+!output /Users/cyliu99/AI/h3-speed-project-20261210/agent-a/runs/t1_standard/output
+Nature documentary shot: a red fox trotting along a forest trail in golden morning light, dappled sunlight through leaves, gentle handheld camera following the fox, leaves drifting down, ambient forest sounds, birdsong, cinematic shallow depth of field, 24fps.
+Nature documentary shot: a red fox trotting along a forest trail in golden morning light, dappled sunlight through leaves, gentle handheld camera following the fox, leaves drifting down, ambient forest sounds, birdsong, cinematic shallow depth of field, 24fps.

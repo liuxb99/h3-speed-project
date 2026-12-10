@@ -1,0 +1,48 @@
+H3 Interactive Mode
+Model: /Users/cyliu99/AI/h3-metal/MiniMax-H3
+Outputs: /tmp/h3-q4RhKe
+Type a prompt to generate video; !help lists commands.
+Size: 768x448
+Frames: 49 requested, 56 generated (2.33 seconds)
+Steps: 20 | reuse: 2 | layers: 45 | core reuse: 1 | tokens: full | weights: resident | FC2: int8 grouped
+Spatial RoPE: native 256 adapted
+Seed: 0
+First: none
+Last: none
+References: 0
+Show: off | open: off | output: /tmp/h3-q4RhKe
+Open: off
+Show: off
+Output: /Users/cyliu99/AI/h3-speed-project-20261210/agent-a/runs/t1_official/output
+Seed: 0
+tokenizer                    0/1   tokenizer                    1/1   
+text encoder                 0/50  text encoder                 1/50  text encoder                 2/50  text encoder                 3/50  text encoder                 4/50  text encoder                 5/50  text encoder                 6/50  text encoder                 7/50  text encoder                 8/50  text encoder                 9/50  text encoder                10/50  text encoder                11/50  text encoder                12/50  text encoder                13/50  text encoder                14/50  text encoder                15/50  text encoder                16/50  text encoder                17/50  text encoder                18/50  text encoder                19/50  text encoder                20/50  text encoder                21/50  text encoder                22/50  text encoder                23/50  text encoder                24/50  text encoder                25/50  text encoder                26/50  text encoder                27/50  text encoder                28/50  text encoder                29/50  text encoder                30/50  text encoder                31/50  text encoder                32/50  text encoder                33/50  text encoder                34/50  text encoder                35/50  text encoder                36/50  text encoder                37/50  text encoder                38/50  text encoder                39/50  text encoder                40/50  text encoder                41/50  text encoder                42/50  text encoder                43/50  text encoder                44/50  text encoder                45/50  text encoder                46/50  text encoder                47/50  text encoder                48/50  text encoder                49/50  text encoder                50/50  
+h3 profile: Qwen text encoder        total          wall=   6.709s encode=  0.167s wait=   2.035s root-gpu=  0.267s peak=  3.641GiB alloc= 46.868GiB submissions=51 direct=451 linear=350 conv=0 attention=0
+h3: conditioning cache miss; stored exact BF16
+refine text                  0/1   h3 profile: H3 DiT                   total          wall=   0.004s encode=  0.000s wait=   0.000s root-gpu=  0.000s peak=  0.000GiB alloc=  0.000GiB submissions=0 direct=0 linear=0 conv=0 attention=0
+
+h3: required weight is absent: condition_proj.bias
+Seed: 0
+h3: conditioning cache hit
+refine text                  0/1   h3 profile: H3 DiT                   total          wall=   0.003s encode=  0.000s wait=   0.000s root-gpu=  0.000s peak=  0.000GiB alloc=  0.000GiB submissions=0 direct=0 linear=0 conv=0 attention=0
+
+h3: required weight is absent: condition_proj.bias
+Goodbye.
+        6.96 real         0.25 user        10.42 sys
+          6294093824  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+             3078951  page reclaims
+                  15  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                 274  voluntary context switches
+              110332  involuntary context switches
+         62454506010  instructions retired
+         39443649664  cycles elapsed
+          5972071272  peak memory footprint

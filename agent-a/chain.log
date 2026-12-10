@@ -1,1 +1,48 @@
 [chain] start 2026-12-10T17:34:58Z pid=55161
+[chain] download DONE marker found
+[chain] h3 --info rc=0
+[chain] scenario t1-fasth3 start 2026-12-10T19:00:00Z
+[chain] start 2026-12-10T20:52:52Z pid=73329
+[chain] download DONE marker found
+[chain] h3 --info rc=0
+[chain] scenario t1-fasth3 start 2026-12-10T20:52:52Z
+[chain] scenario t1-fasth3 rc=0 2026-12-10T20:53:55Z
+[chain] scenario t1-official start 2026-12-10T20:53:55Z
+[chain] scenario t1-official rc=0 2026-12-10T20:54:01Z
+[chain] scenario t1-standard start 2026-12-10T20:54:01Z
+[chain] scenario t1-standard rc=0 2026-12-10T20:54:08Z
+[chain] scenario t1-lightload start 2026-12-10T20:54:08Z
+[chain] scenario t1-lightload rc=0 2026-12-10T20:54:57Z
+[chain] scenario t2 start 2026-12-10T20:54:57Z
+[chain] scenario t2 rc=0 2026-12-10T20:56:24Z
+[chain] scenario t3 start 2026-12-10T20:56:24Z
+[chain] scenario t3 rc=0 2026-12-10T20:58:54Z
+On branch agent-a/h3speed
+Your branch is up to date with 'fork/agent-a/h3speed'.
+
+nothing to commit, working tree clean
+Everything up-to-date
+[chain] push rc=0
+[chain] ALL DONE 2026-12-10T20:58:55Z
+[chain] start 2026-12-10T21:00:11Z pid=84820
+[chain] download DONE marker found
+[chain] h3 --info rc=0
+[chain] scenario t1-fasth3 start 2026-12-10T21:00:11Z
+[chain] scenario t1-fasth3 rc=0 2026-12-10T21:01:29Z
+[chain] scenario t1-official start 2026-12-10T21:01:29Z
+[chain] scenario t1-official rc=0 2026-12-10T21:01:36Z
+[chain] scenario t1-standard start 2026-12-10T21:01:36Z
+[chain] scenario t1-standard rc=0 2026-12-10T21:01:43Z
+[chain] scenario t1-lightload start 2026-12-10T21:01:43Z
+[chain] scenario t1-lightload rc=0 2026-12-10T21:02:44Z
+[chain] scenario t2 start 2026-12-10T21:02:44Z
+[chain] scenario t2 rc=0 2026-12-10T21:04:34Z
+[chain] scenario t3 start 2026-12-10T21:04:34Z
+[chain] scenario t3 rc=0 2026-12-10T21:07:44Z
+On branch agent-a/h3speed
+Your branch is up to date with 'fork/agent-a/h3speed'.
+
+nothing to commit, working tree clean
+Everything up-to-date
+[chain] push rc=0
+[chain] ALL DONE 2026-12-10T21:07:45Z

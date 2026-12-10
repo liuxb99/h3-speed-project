@@ -1,0 +1,8 @@
+[2026-12-10T20:56:24+00:00] === scenario t3 start ===
+[2026-12-10T20:56:24+00:00] GATE_BYPASSED: skipping rgov admit loop
+[2026-12-10T20:58:54+00:00] appended jsonl: tier=T3 verdict=FAIL
+[2026-12-10T20:58:54+00:00] === scenario t3 done: cold=None warm=None rc=0 ===
+[2026-12-10T21:04:34+00:00] === scenario t3 start ===
+[2026-12-10T21:04:34+00:00] GATE_BYPASSED: skipping rgov admit loop
+[2026-12-10T21:07:44+00:00] appended jsonl: tier=T3 verdict=PASS
+[2026-12-10T21:07:44+00:00] === scenario t3 done: cold=188.17 warm=None rc=0 ===

@@ -1,0 +1,14 @@
+h3-metal 0.1.0-dev
+Device: Apple M5 Max (applegpu_g17s)
+  physical memory       128.0 GiB
+  recommended GPU set   107.5 GiB
+  max Metal buffer      80.6 GiB
+  Apple GPU family      10
+  Metal 4               yes
+  unified memory        yes
+Native checkpoint inventory (header-only):
+  Qwen3-VL encoder   14 files  1058 tensors   62.133 GiB
+  FL2VA DiT           1 files    41 tensors    3.951 GiB
+  Ref2VA DiT          0 files     0 tensors    0.000 GiB
+  video VAE           1 files   560 tensors    9.700 GiB
+  audio VAE           1 files  1087 tensors    0.564 GiB
