@@ -93,3 +93,23 @@ fasth3 模式不載入 FL2VA/transformer 張量）並如實記錄，不 silently
 - `agent-a/bench_run.py`、`agent-a/chain.sh`、`agent-a/chain.log`、`agent-a/bench_<scenario>.log`
 - `agent-a/build.log`（build PASS）、`agent-a/hf_trees.json`、`agent-a/dl_manifest.tsv`、`agent-a/dl_logs/summary.log`
 - gate 觀測：本輪 stdout（DENY reasons 如上新增第 3 點）；rgov.json token 讀取正常（bench_run.py import 驗證 TOKEN_LEN=24）
+---
+
+## Round 3 — 2026-12-12 04:00-04:15 CST（下載完成＋_gate 結構性 DENY 分析）
+
+### 動作與證據
+1. **下載完成**：142 GiB、fails=0（`agent-a/dl_logs/summary.log` 全 OK）；`~/AI/h3-metal/MiniMax-H3/DONE` marker 就位。FL2VA/transformer 僅 config+index+1 shard（3.95G placeholder 策略生效，其餘 shard 未載入 — fasth3 模式由 h3.c:984 自 FastH3-4step/transformer 載入 DiT）。
+2. **引擎庫存驗證 PASS**：`./h3 --info -d ~/AI/h3-metal/MiniMax-H3`（`agent-a/info.log`）— device: **Apple M5 Max 128 GiB**、Metal 4: yes；FL2VA text_encoder(14 files/1058 tensors/62.1G)、video_vae/source、audio_vae、tokenizer、transformer(config) + FastH3-4step transformer(1001 tensors/65.2G) + FL2VA audio_vae 全部被引擎辨識。
+3. **Gate 結構性 DENY（雙重、無 override）**：
+   - swap used **28.2GB > hard 25GB**（整場 session 區間 27.5-28.2，从未回落；無 sudo → 無法 purge/管理 swapfile）。rgov.py stale-swap credit 只豁免 warn，hard cap 為絕對 DENY。
+   - disk_free **8.9GB < ssd_reserve 100GB**（需再清 ~91GB；可清候選：agent-b mmh3-src models 54G — 但 agent-e T2 dispatcher 仍引用；dot-phosphene h3-flex-weights 69G — agent-e phosphene bench 引用；其餘 ~/AI 舊目錄合計 ~30G，不足以單獨達標）。
+   - `/admit` heavy/light/0-write 全 DENY；rgov.py 無 override/permit/force 機制。
+   - → **所有 GPU 情境 BLOCKED_GATE**；下載已完成不受影響。清 disk 也無法單獨解锁（swap 仍 >25）。
+4. **bench 預算調整**：`bench_run.py` admit 參數 tries 36→12、budget 10800s→3600s（每情境最多等 1h），讓 chain 以誠實 BLOCKED_GATE 記錄完成而非長時間空轉。运行中的 t1-fasth3（PID 97719）仍用舊 3h 預算（~22:00 UTC 放棄）；後續情境自動套用新 1h 預算。
+5. **Chain 狀態**：chain.sh **PID 55161**（情境迴圈：t1-fasth3 → t1-official → t1-standard → t1-lightload → t2 → t3）、chain2.sh **PID 63460**（等 ALL DONE 後跑 t1-ssd）。每個情境結束時寫 `RESULTS/a.jsonl`（第一筆 BLOCKED_GATE 预计 ~22:00 UTC 出現）。chain 結束時自動 commit+push fork。
+6. **裝置差異 caveat**：本機 M5 Max 128GiB ≠ README 官方數字平台 M3 Ultra 512GB → 即使 gate 解鎖，T1 對比仍需標注平台差異。
+
+### 交接（handoff）
+- 若 successor 接手：gate 解锁條件 = swap < 25GB **且** disk_free ≥ 105GB（含 5GB write 声明）。两者皆無 sudo 可強控 → 需等待系統壓力下降或用戶介入。
+- 手動重跑单一情境：`cd ~/AI/h3-speed-project-20261210/agent-a && python3 bench_run.py <scenario>`（scenario ∈ t1-fasth3/t1-official/t1-standard/t1-lightload/t2/t3/t1-ssd）。
+- 所有 verdict 均需證據路徑；未量測 = UNKNOWN（SUMMARY.md 已如實標記）。

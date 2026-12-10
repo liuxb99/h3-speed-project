@@ -3,7 +3,7 @@
 日期：2026-12-11 ｜ 引擎：`~/AI/h3-metal/h3-metal`（HEAD 78b5c57，branch `agent-a/h3speed`，fork `liuxb99/h3-metal`）
 規格：`~/AI/h3-speed-project-20261210/BENCH_SPEC.md` ｜ 量測記錄：`~/AI/h3-speed-project-20261210/RESULTS/a.jsonl`
 
-> 狀態：草稿 — bench 結果欄位待 chain runner 完成後填入。证据路徑見各列。
+> 狀態：Round 3 更新（2026-12-12）— 源碼層驗證全數完成；**量測全數 BLOCKED_GATE**（governor swap hard 28.2>25GB + disk_free 8.9<100GB reserve，無 override）。chain runner（PID 55161/63460）持續輪詢 gate，解鎖後自動補測並更新本檔。
 
 ## 1. 五情境驗證表
 
@@ -40,3 +40,25 @@
 - （待補）若 gate 持續 DENY：T2/T3 記 BLOCKED_GATE。
 - （待補）磁碟極緊（141.6 GiB manifest vs ~140 GiB free）：FL2VA/transformer 僅 inventory 最小 shard；必要時 placeholder 並記錄。
 - INT8 TensorOps 名義：實作為 custom Metal kernels + MPSGraph，未用 MTL4 TensorOps API。
+## 5. 量測狀態（Round 3，2026-12-12 04:10 CST）
+
+| 情境 | 量測 | 狀態 | 證據 |
+|---|---|---|---|
+| T1 fasth3 cold/warm | UNKNOWN | BLOCKED_GATE | `agent-a/bench_t1-fasth3.log`（DENY reasons）；a.jsonl 待第一筆 |
+| T1 official 20-step | UNKNOWN | BLOCKED_GATE | 同上（chain 排隊中） |
+| T1 light-load 對照 | UNKNOWN | BLOCKED_GATE | 同上 |
+| T2 960x544x124f | UNKNOWN | BLOCKED_GATE | 同上 |
+| T3 1344x768x124f voiced | UNKNOWN | BLOCKED_GATE | 同上（T3 解析度恰為 H3_MAX_PIXELS 上限，合法） |
+| t1-ssd resident 對照 | UNKNOWN | BLOCKED_GATE | chain2.sh 待 ALL DONE |
+
+### Gate 阻塞細節
+- swap used 28.2GB > hard 25GB（session 全程 27.5-28.2，無 sudo 可 purge）
+- disk_free 8.9GB < ssd_reserve 100GB（需 ~+91GB；大戶 agent-b models 54G / phosphene 69G 均被 agent-e 引用）
+- rgov.py 無 override；清 disk 不足以單獨解鎖（swap 仍 DENY）
+
+### 平台 caveat
+本機 **Apple M5 Max 128GiB**（`h3 --info` 實測）≠ README 官方數字平台 **M3 Ultra 512GB** → T1 對比（官方 FastH3 cold 48.23s/warm 18.20s；20-step cold 54.29s/warm 62.53s*）僅供量級參考，不得直接判定快/慢。
+*task-context 給 72.70s/62.53s，README 現值 54.29s/29.89s — 两者並列，來源各標注。
+
+### 結論
+五情境源碼層全 PASS（file:line 證據見第 1 節）；執行層全數 BLOCKED_GATE，無造假、無降規。解鎖後 chain 自動補測，SUMMARY 量測欄位待更新。

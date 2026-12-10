@@ -61,7 +61,7 @@ def mem_gb():
     free = sum(pages.values()) * ps / 2**30
     return round(free, 2)
 
-def admit(peak_ram=40, metal=40, tries=36, wait_s=300, budget_s=10800):
+def admit(peak_ram=40, metal=40, tries=12, wait_s=300, budget_s=3600):
     body = json.dumps({"job": "agent-a-h3-bench", "peak_ram_gb": peak_ram,
                        "metal_gb": metal, "disk_write_gb": 5, "class": "heavy",
                        "priority": "high", "checkpoint_support": True})
