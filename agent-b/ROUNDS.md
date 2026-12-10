@@ -100,4 +100,4 @@ Benchmark：T1 768×448×49f、T2 960×544×124f、T3 1344×768×124f 有聲 MP4
 **Evidence：** RESULTS/b.jsonl（T2_pdmd_std）、agent-b/logs/T2_pdmd_std.log/.mp4、governor events.jsonl（DENY 記錄）
 
 **Result：** 驗證項目 (2) T1+T2 PASS（T3 未跑，時間/閘門因素）。全部 6 項工作完成。
-**Commit：** <SHA_A>（工作內容）、<SHA_B>（本文件 SHA 記錄）。**Push：** 見 SUMMARY.md 末尾記錄。
+**Commit：** 03b24cd（agent-b r4-r6 工作內容＋ROUNDS/SUMMARY）、後續 commit（本 SHA 記錄）。**Push：** fork=liuxb99/h3-speed-project agent-b/mmhspeed；push 結果以 `git ls-remote --heads fork` 驗證為準。
