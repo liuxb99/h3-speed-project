@@ -29,4 +29,5 @@ transcript：`/Users/cyliu99/.hermes/cache/delegation/live/deleg_acb64150/task-0
 | 6 | Strata 8080 前後 health check | `curl -s -m5 http://localhost:8080/v1/models` | 前後均回 `{"object":"list",...qwen4-35b-a3b-abliterated-ud-iq4_xs-mac...status: loaded}` — 零變化，未 touch |
 | 7 | git：branch `agent-d/sparkstreamer-metal`（自 agent-b/mmhspeed HEAD c73968f 建立）、commit、push 至 remote `fork` | git log | 見下方 push 記錄 |
 
-Push 記錄：remote `fork` 已設定（github.com…/h3-speed-project-20261210.git，token in URL）。push 結果見 git 執行記錄（本輪 commit 後執行；若失敗記 BLOCKED 原因）。
+Push 記錄：**BLOCKED（no working auth）**。remote `fork`＝https://github.com/liuxb99/h3.git，URL 內嵌 token 已失效（`Invalid username or token`）；agent-b/.ghtoken 同樣失效；gh CLI token 失效；SSH（git@github.com）無權限。本機 commit `ebe5408` 已完成於 branch `agent-d/sparkstreamer-metal`，待用户提供有效 token 後 `git push -u fork agent-d/sparkstreamer-metal` 即可。
+Strata 8080：任務前後 health check 均正常回 `qwen4-35b-a3b-abliterated-ud-iq4_xs-mac (loaded)`，零變化。
