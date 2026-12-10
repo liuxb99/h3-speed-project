@@ -1,0 +1,13 @@
+serving on 127.0.0.1:8096, jobs in /Users/cyliu99/.cache/mmh3/jobs
+generation 6b1ad75a0000 begins
+encoded 17 prompt tokens with 0 pictures, 0 clips and 0 sounds in 10.8 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 8.3 s
+768×448, 56 frames (2.33 s), 17 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 6.1 s
+step 2/2 at sigma 0.8653 in 4.0 s
+refined and submitted the video with DWD in 0.7 s
+decoded the audio in 0.2 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad75a0000/video.mp4 in 0.0 s
+generation 6b1ad75a0000 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad75a0000/video.mp4

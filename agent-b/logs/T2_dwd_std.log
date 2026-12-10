@@ -1,0 +1,14 @@
+=== T2_dwd_std tier=T2 prompt=standard preset: --schedule pih3 --steps 2 --attention sol --sparse-start 0 --dwd minimax_h3_pih3_2step_dwd.safetensors --width 960 --height 544 --frames 124 seed=42124 ===
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded swap_before_mb=24442.81
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 12.1 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 10.0 s
+960×544, 124 frames (5.17 s), 58 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 14.9 s, Sol-Attn routed 19.6%
+step 2/2 at sigma 0.8653 in 11.7 s, Sol-Attn routed 20.7%
+refined and submitted the video with DWD in 3.2 s
+decoded the audio in 0.6 s
+wrote /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/logs/T2_dwd_std.mp4 in 0.0 s
+e2e_s=53.8 rc=0 peak_rss_mb=14169 swap_after_mb=26234.81
+strata_after=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded vmstat_before=1398395 1405985 2533644 1233350 vmstat_after=1737585 1267542 2549033 1390336

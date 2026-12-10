@@ -1,0 +1,37 @@
+serving on 127.0.0.1:8096, jobs in /Users/cyliu99/.cache/mmh3/jobs
+generation 6b1ad3ad0000 begins
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 3.3 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 9.3 s
+768×448, 56 frames (2.33 s), 58 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 6.1 s
+step 2/2 at sigma 0.8653 in 4.3 s
+refined and submitted the video with DWD in 0.7 s
+decoded the audio in 0.2 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3ad0000/video.mp4 in 0.0 s
+generation 6b1ad3ad0000 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3ad0000/video.mp4
+generation 6b1ad3c50001 begins
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 12.9 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 9.6 s
+768×448, 56 frames (2.33 s), 58 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 6.6 s
+step 2/2 at sigma 0.8653 in 4.3 s
+refined and submitted the video with DWD in 0.8 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3c50001/video.mp4 in 0.0 s
+generation 6b1ad3c50001 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3c50001/video.mp4
+generation 6b1ad3e90002 begins
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 12.6 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 10.2 s
+768×448, 56 frames (2.33 s), 58 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 6.4 s
+step 2/2 at sigma 0.8653 in 4.2 s
+refined and submitted the video with DWD in 0.8 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3e90002/video.mp4 in 0.0 s
+generation 6b1ad3e90002 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1ad3e90002/video.mp4

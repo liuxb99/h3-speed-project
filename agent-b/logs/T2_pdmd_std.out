@@ -1,0 +1,4 @@
+run_bench.sh: line 69: 84142 Terminated: 15          ( while true; do
+    ps ax -o rss=,command= | grep -m1 "[m]mh3 generate" | awk '{print $1}'; sleep 2;
+done > "$LOGS/$LABEL.rss" )
+{"ts": "2026-12-11T00:54:34", "agent": "b", "engine": "mmh3", "git": "mmh3-org/mmh3@master(codeload 2026-12-10)", "label": "T2_pdmd_std", "tier": "T2", "te_s": 11.5, "dit_steps": [15.0, 12.1], "dit_mean_s": 13.55, "video_stage_s": 17.8, "audio_s": 0.4, "encode_s": 0.0, "e2e_s": 69.6, "rc": 0, "gpu_util": "UNKNOWN", "peak_rss_mb": 8514, "swap_gb_before": 27.6, "swap_gb_after": 27.6, "strata_before": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded", "strata_after": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded", "verdict": "PASS", "notes": ""}

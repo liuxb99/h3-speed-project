@@ -1,0 +1,16 @@
+=== T1_fasth3_std tier=T1 prompt=standard preset: --steps 4 --patch minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors --width 768 --height 448 --frames 49 seed=42124 ===
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded swap_before_mb=24442.81
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 12.2 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 11.4 s
+768×448, 56 frames (2.33 s), 58 text tokens, 4 steps, seed 42124
+step 1/4 at sigma 1.0000 in 6.8 s
+step 2/4 at sigma 0.9730 in 4.2 s
+step 3/4 at sigma 0.9231 in 4.1 s
+step 4/4 at sigma 0.8000 in 4.0 s
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 4.4 s
+decoded the audio in 0.2 s
+wrote /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/logs/T1_fasth3_std.mp4 in 0.0 s
+e2e_s=48.8 rc=0 peak_rss_mb=12728 swap_after_mb=24442.81
+strata_after=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded vmstat_before=1450732 1164048 2750139 1627934 vmstat_after=1515058 1275561 2483025 1579755

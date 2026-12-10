@@ -1,0 +1,7 @@
+server_test port=8096 strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+server_ready_after_s=2
+cold_req1 id=6b1ad3ad0000 state=done seconds=24.648843334 wall_s=24
+warm_req2 id=6b1ad3c50001 state=done seconds=35.432101625 wall_s=36
+warm_req3 id=6b1ad3e90002 state=done seconds=35.645565958 wall_s=36
+strata_after=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+SERVER_TEST_DONE rc=0

@@ -1,0 +1,11 @@
+encoded 16 prompt tokens with 0 pictures, 0 clips and 0 sounds in 20.0 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+added 208 LoRA adapters from models/loras/minimax_h3_pdmd_2step_lora_rank128_bf16.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 13.2 s
+480×256, 39 frames (1.62 s), 16 text tokens, 2 steps, seed 0
+step 1/2 at sigma 1.0000 in 5.3 s
+step 2/2 at sigma 0.9231 in 1.3 s
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 1.7 s
+decoded the audio in 1.6 s
+wrote /Users/cyliu99/AI/h3-speed-project-20261210/agent-c/poc_mmh3_sol_pdmd.mp4 in 0.0 s
+EXIT=0

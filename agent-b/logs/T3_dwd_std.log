@@ -1,0 +1,12 @@
+=== T3_dwd_std tier=T3 prompt=standard preset: --schedule pih3 --steps 2 --attention sol --sparse-start 0 --dwd minimax_h3_pih3_2step_dwd.safetensors --width 1344 --height 768 --frames 124 seed=42124 ===
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded swap_before_mb=26234.81
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 12.4 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_pih3_2step_dwd.safetensors to 225 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 9.7 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 2 steps, seed 42124
+step 1/2 at sigma 0.9938 in 53.0 s, Sol-Attn routed 17.5%
+step 2/2 at sigma 0.8653 in 47.9 s, Sol-Attn routed 18.2%
+error: packed matrix shape mismatch
+e2e_s=125.2 rc=1 peak_rss_mb=14795 swap_after_mb=27781.94
+strata_after=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded vmstat_before=1843121 1257639 2482221 1390185 vmstat_after=1864033 1082491 3041359 1109215
