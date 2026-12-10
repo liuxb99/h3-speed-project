@@ -1,0 +1,11 @@
+{
+  "format": "sparkstreamer-release-index",
+  "format_version": 1,
+  "repository": "alibabagroup/SparkStreamer-H3-33B-158F-4Step-FP8",
+  "model_family": "MiniMax-H3 33B",
+  "base_directory": null,
+  "checkpoint_directories": [
+    "./"
+  ],
+  "support_directory": "./"
+}

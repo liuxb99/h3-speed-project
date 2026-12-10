@@ -1,0 +1,11 @@
+{
+  "schema": "sparkstreamer_minimax_h3_encoder_contract_v1",
+  "silence": {
+    "bytes": 1276,
+    "crc32c_b64": "VN8DoA==",
+    "digest": "8bfd7ef5a1ae3baa49af830d133bb423a1e3a4fd4e73204e4e5d926a5d2caaf9",
+    "generation": "1787377165731924",
+    "md5_b64": "O7GiETktE97RjRrDM0VA7Q==",
+    "path": "latent-wds/minimax-h3-158f-768p-nomind-v1/support/h3_silence_153_158_170.json"
+  }
+}

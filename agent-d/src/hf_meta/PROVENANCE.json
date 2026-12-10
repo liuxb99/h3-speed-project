@@ -1,0 +1,58 @@
+{
+  "schema": "sparkstreamer.release-provenance.v1",
+  "name": "SparkStreamer-H3-33B-158F-4Step-FP8",
+  "source_checkpoint": "checkpoint_model_000600",
+  "source_checkpoint_step": 600,
+  "course_stage": "causal-few-rola-d2-dmd-cd-sgfplus-extrap",
+  "verification_code_snapshot": "fine_distill-sparkdiffusion-ar-latest",
+  "conversion": {
+    "tool": "scripts/sparkstreamer/convert_pre_rename_checkpoint.py --check",
+    "renames_format_names_only": true,
+    "tensor_values_byte_identical": true
+  },
+  "files": {
+    "adapter.pt": {
+      "size": 8308864170,
+      "sha256": "3dd29f0868da1d9a76a958813f2bc6a3997fe0189a90f62cdcf40ebaed0f6163",
+      "role": "live QAT MXFP8 weights (the released model)"
+    },
+    "ema.pt": {
+      "size": 16616967722,
+      "sha256": "43411e2ce4a7b8f2c263bb73f8d5b1afd27c9a44bca4092c23001e21768e16cf",
+      "role": "FP32 rank-local EMA shadow"
+    },
+    "checkpoint-manifest.json": {
+      "size": 9199,
+      "sha256": "0299ce5d78a945079bdf61a7fa0490737340cfb2797cf07e2257dfcb3d32ede6",
+      "role": "renamed checkpoint contract (vocabularies, QAT record, SGF+ record, file records)"
+    },
+    "COMPLETE.json": {
+      "size": 146,
+      "sha256": "bd00fa32b637959ad7b334539d18e68e0798a68da3f1287a99c924e900f8bd73",
+      "role": "completion marker with manifest digest and step 600"
+    },
+    "rank-state.pt": {
+      "size": 3589582,
+      "sha256": "4a51255cd8ed6b9a3aa326c31448223b087d12b829f238ff34bb3bdbcae148a7",
+      "role": "per-rank RNG / data-reader state (training provenance)"
+    },
+    "runtime.pt": {
+      "size": 992,
+      "sha256": "854a85b5ac4c451d7b3bf63fc688bde57d6c5ae5a9da69c690a0c2139e2b09bd",
+      "role": "training runtime metadata"
+    },
+    "scheduler.pt": {
+      "size": 1000,
+      "sha256": "ad1376912bb1e54bf047bee69ed617268b47f3b415bc39ff53c46b5197bd6dba",
+      "role": "training scheduler metadata"
+    }
+  },
+  "verification": {
+    "checkpoint_loader": "verified against fine_distill-sparkdiffusion-ar-latest (sparkdiffusion-ar branch)",
+    "renamed_schemas": [
+      "sparkstreamer.checkpoint-complete.v2",
+      "sparkstreamer.checkpoint.v2"
+    ],
+    "exact_resume_of_pre_rename_training_run": false
+  }
+}

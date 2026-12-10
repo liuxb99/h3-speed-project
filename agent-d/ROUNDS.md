@@ -1,0 +1,32 @@
+# Agent D 研究輪次記錄（ROUNDS）
+
+任務：deleg_acb64150 / task-0 — SparkStreamer native Metal porting research。
+環境紀律：Strata 8080 全程未 touch；未跑 heavy GPU job；未修改 ~/AI/h3-metal 與 ~/AI/h3c_mac_20261125。
+
+## 前一代理（R1–Rn，18:14–迭代上限中斷）
+
+transcript：`/Users/cyliu99/.hermes/cache/delegation/live/deleg_acb64150/task-0.log`（572 行，277 個 tool 呼叫；execute_code 109、terminal 105、web_search 43、browser_exec 14、read_file 5）。
+
+| 輪次 | 動作 | 證據/來源 | 結果 |
+|---|---|---|---|
+| R1 setup | 讀 BENCH_SPEC.md、列專案目錄、Strata health、HF repo 探查 | BENCH_SPEC.md；HF API | 確認測試層級 T1–T3、環境紀律；repo `alibabagroup/SparkStreamer-H3-33B-158F-4Step-FP8` 存在（gated） |
+| R2 權重中繼資料 | 下載/整理 HF metadata 至 `agent-d/src/hf_meta/`（13 檔：checkpoint-manifest、PROVENANCE、merged config、index json、README 等）+ GitHub tarball 至 `agent-d/src/SparkDiffusion-main/`（22MB） | HF repo、GitHub | 取得完整離線中繼資料；確認 MXFP8 codes/scales 結構、33.1B 參數清單、stage-7 provenance |
+| R3 論文驗證 | arXiv 2612.04263 HTML/PDF 擷取 | arxiv.org | 22.0×（4×H200，33.0s vs 726.9s）、25.0×（4×RTX5090，79.98s）、分解 13.9×/1.37×/1.16× 確認【FACT】 |
+| R4 28.18/33.97 追源 | 50+ 來源搜尋：arXiv、HF card、GitHub code search（含 Bad credentials 挫折）、vLLM-Omni、SGLang、LMSYS、NVIDIA/MiniMax docs、163.com 等中文媒體 | 多來源 grep | **無出處**【UNKNOWN】；最接近＝NVIDIA Sol-H3 頁 28.180 秒（1×B300）→ 懷疑單位混淆；33.97 無比對 |
+| R5 RoPE-384 查證 | grep codebase/paper/config | SparkDiffusion-main | `RoPE-384` 字串 0 命中；實為 head_dim 128 = MM-RoPE 96 + PRoPE 32；384＝LoRA rank【INFERENCE：誤稱】 |
+| R6 kernel 審計 | 讀 rola_sparse_exact.py / hopper_kernels.py / quantization.py / qat_triton.py / attention.py / cache.py / pipeline.py / torch_mask.py / torch_prope.py | 原始碼 | RoLA block-sparse（block_size=64、TMA 限 SM90）、MXFP8 dequant、KV host-stager、4-step 固定排程、vLLM-Omni import 集中 serving 層 |
+| R7 中斷 | 迭代上限到達，deliverables（REPORT.md/ROUNDS.md）未寫入 | — | 研究 findings 以 delegation context 移交本輪 |
+
+## 本輪（R8 Completion round，2026-12-10）
+
+| # | 動作 | 證據 | 結果 |
+|---|---|---|---|
+| 1 | 源碼抽驗 4 組關鍵事實：`rank=384`（config.py:172、lora.py:189、pipeline.py:1103、writer manifest）、`rot=96`（attention.py:234/237/261）、`_WINDOW_ROTARY_CACHE`（attention.py:438/501-512）+ 5-frame cadence（transformer.py:394-397）、`block_size=64`（rola.py:42、rola_sparse_exact.py:151） | grep + sed 讀檔 | 全部命中，findings 無需修正；另確認 BSA kernel/LUT（rola_sparse_exact.py:53/97/129/199）、hopper TMA（hopper_kernels.py:14）、4-step 排程（pipeline.py:258/393）、KV 公式（cache.py:187-196） |
+| 2 | HF index/metadata 分析：1338 tensors（300 codes U8 + 300 scales U8 + 580 weight + 100 gate_bias + 58 bias）、total 44.35 GiB、10 shards；merged/ 合計 52.08 GiB | merged__transformer index json、merged__PROVENANCE.json | 大小表與格式確認【FACT】 |
+| 3 | KV footprint 實算：rows=5×(H/32)×(W/32)；T3 768×1344 → 6-chunk window 40.4 GiB；T2 20.4；T1 13.5；dequant-BF16 上限 61.7 GiB | kv_window_bytes 公式 + Python 實算 | 128GB fit 判定：T2  comfortably、T3 需 admit 分時【INFERENCE】 |
+| 4 | Dry-run 原型：`agent-d/scripts/mxfp8_dryrun.py` — HTTP range 讀 shard-1 header（502 tensors 清點）+ 實際位元解碼驗證（E4M3×E8M0，mid-row dequant 樣本 1.406e-1 等合理量級；膨脹 ×1.939） | scripts/mxfp8_dryrun_output.log | DRY RUN OK；未下載完整權重 |
+| 5 | 撰寫 REPORT.md（7 節，含 FACT/INFERENCE/UNKNOWN 標記與 28.18/33.97 UNKNOWN 章節） | agent-d/REPORT.md | 完成 |
+| 6 | Strata 8080 前後 health check | `curl -s -m5 http://localhost:8080/v1/models` | 前後均回 `{"object":"list",...qwen4-35b-a3b-abliterated-ud-iq4_xs-mac...status: loaded}` — 零變化，未 touch |
+| 7 | git：branch `agent-d/sparkstreamer-metal`（自 agent-b/mmhspeed HEAD c73968f 建立）、commit、push 至 remote `fork` | git log | 見下方 push 記錄 |
+
+Push 記錄：remote `fork` 已設定（github.com…/h3-speed-project-20261210.git，token in URL）。push 結果見 git 執行記錄（本輪 commit 後執行；若失敗記 BLOCKED 原因）。

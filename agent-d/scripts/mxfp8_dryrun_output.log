@@ -1,0 +1,44 @@
+# shard: diffusion_pytorch_model-00001-of-00010.safetensors
+# tensors in shard: 502
+
+== weight_codes_u8: 21 tensors, 1212.8 MiB in shard
+   transformer_blocks.0.attn.to_k.weight_codes  shape=[7168, 5376] dtype=U8 bytes=38535168
+   transformer_blocks.0.attn.to_out.0.weight_codes  shape=[5376, 7168] dtype=U8 bytes=38535168
+   transformer_blocks.0.attn.to_q.weight_codes  shape=[7168, 5376] dtype=U8 bytes=38535168
+   transformer_blocks.0.attn.to_v.weight_codes  shape=[7168, 5376] dtype=U8 bytes=38535168
+
+== weight_scales_u8: 21 tensors, 37.9 MiB in shard
+   transformer_blocks.0.attn.to_k.weight_scales  shape=[7168, 168] dtype=U8 bytes=1204224
+   transformer_blocks.0.attn.to_out.0.weight_scales  shape=[5376, 224] dtype=U8 bytes=1204224
+   transformer_blocks.0.attn.to_q.weight_scales  shape=[7168, 168] dtype=U8 bytes=1204224
+   transformer_blocks.0.attn.to_v.weight_scales  shape=[7168, 168] dtype=U8 bytes=1204224
+
+== bf16: 448 tensors, 3569.3 MiB in shard
+   blocks.0.attn.rola.gate_bias  shape=[56] dtype=BF16 bytes=112
+   blocks.0.attn.rola.gate_proj.weight  shape=[1, 128] dtype=BF16 bytes=256
+   blocks.0.attn.rola.proj_k.weight  shape=[128, 128] dtype=BF16 bytes=32768
+   blocks.0.attn.rola.proj_q.weight  shape=[128, 128] dtype=BF16 bytes=32768
+
+== fp32: 12 tensors, 65.7 MiB in shard
+   audio_proj_in.bias  shape=[5376] dtype=F32 bytes=21504
+   audio_proj_in.weight  shape=[5376, 32] dtype=F32 bytes=688128
+   audio_proj_out.bias  shape=[32] dtype=F32 bytes=128
+   audio_proj_out.weight  shape=[32, 5376] dtype=F32 bytes=688128
+
+== whole-model packed size (index total_size): 44.35 GiB
+== dequant-to-BF16 upper bound (2 B/param, 33.12B params): 61.7 GiB
+
+== live decode sample: transformer_blocks.0.attn.to_k.weight_codes x transformer_blocks.0.attn.to_k.weight_scales
+   codes bytes: [20, 60, 110, 62, 9, 190, 39, 190, 2, 62, 78, 61, 181, 189, 5, 61] ... (shape [7168, 5376])
+   scale bytes: [86, 243, 229, 212] ... (shape [7168, 168])
+   scale[0]=E8M0 86 -> 2^-41 = 4.547473508864641e-13
+   first 8 dequantized values: [0.0, 0.0, 0.0, 0.0, 0.0, -0.0, 0.0, -0.0]
+   => per-element cost: 1B code + 1/32 B scale -> 2B BF16; expansion x1.939
+
+DRY RUN OK
+scale byte samples at offsets [0, 80281, 160563, 240844, 321126, 401407, 481689, 561970] -> [86, 115, 116, 117, 117, 117, 115, 115]
+decoded: ['4.55e-13', '2.44e-04', '4.88e-04', '9.77e-04', '9.77e-04', '9.77e-04', '2.44e-04', '2.44e-04']
+codes row0: ['4.688e-02', '1.500e+00', '1.120e+02', '1.750e+00', '1.758e-02', '-1.750e+00', '2.344e-01', '-1.750e+00']
+codes mid-row: ['1.440e+02', '7.200e+01', '-1.600e+02', '-6.000e+01', '1.920e+02', '-4.400e+01', '-1.920e+02', '2.560e+02', '-4.000e+01']
+mid-row scale[0]: 117 = 9.77e-04
+mid-row dequant sample: ['1.406e-01', '7.031e-02', '-1.562e-01', '-5.859e-02']

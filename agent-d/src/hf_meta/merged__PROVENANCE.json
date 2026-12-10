@@ -1,0 +1,106 @@
+{
+  "base_bundle": {
+    "directory": "/mnt/workspace/liuyuxi/1022/model/SolarWM-h3-33B-base-vae-decoder-fixed-20261021",
+    "transformer_tensors": 638
+  },
+  "files": {
+    ".gitattributes": {
+      "bytes": 1519,
+      "sha256": "11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361"
+    },
+    "LICENSE": {
+      "bytes": 17604,
+      "sha256": "59b99642b95ea21630e311198ddbfffbfe05aadba0c2f5d884cbdf4efcc90f44"
+    },
+    "NOTICE": {
+      "bytes": 536,
+      "sha256": "6f90feb39f08f63ff0ac7b0e7a5891a738c12f015b738c32849873732ddc8a4a"
+    },
+    "README.md": {
+      "bytes": 11537,
+      "sha256": "068ce5fb98af33502f40f117db174f47ae5774c18ef3d17ca74342c8567bb332"
+    },
+    "config/sparkstreamer_merged_config.json": {
+      "bytes": 505,
+      "sha256": "ef36b36f29d286bb40e9eaa0af0a700394c4a62a57e426faa9d5a742082bdf9e"
+    },
+    "transformer/diffusion_pytorch_model-00001-of-00010.safetensors": {
+      "bytes": 5123031056,
+      "sha256": "03132639f2289a2f92d0c20be71a93f45f5685e1d7e580c8589c54b969bc2be2"
+    },
+    "transformer/diffusion_pytorch_model-00002-of-00010.safetensors": {
+      "bytes": 4867573800,
+      "sha256": "c3af1cd1a258fa523ab550c16a8184c0555ea2468a705518544869b996e28514"
+    },
+    "transformer/diffusion_pytorch_model-00003-of-00010.safetensors": {
+      "bytes": 5149147216,
+      "sha256": "71416a7b3eed2f7b48c5b3bdc041d183ebc2d76a739d437f0730ccbd9bafa99a"
+    },
+    "transformer/diffusion_pytorch_model-00004-of-00010.safetensors": {
+      "bytes": 4947053072,
+      "sha256": "2e3caa2538bbf04ca4d7c03b460575ef560c21c491447a3af86cae585b0c4ff7"
+    },
+    "transformer/diffusion_pytorch_model-00005-of-00010.safetensors": {
+      "bytes": 5149147216,
+      "sha256": "9ee8b99c564b8d55d193a5e1b365c83705efe614e728dffcd755511ed9111777"
+    },
+    "transformer/diffusion_pytorch_model-00006-of-00010.safetensors": {
+      "bytes": 4947053072,
+      "sha256": "06b33e52b91f4aae95dadafd18980b81af16eac9e287f4aecb442719ac1ff7eb"
+    },
+    "transformer/diffusion_pytorch_model-00007-of-00010.safetensors": {
+      "bytes": 5149147216,
+      "sha256": "96aec4c1cbf4703afc69ae77e78167513f6d45c626f8a5398ecaad50d43f5de0"
+    },
+    "transformer/diffusion_pytorch_model-00008-of-00010.safetensors": {
+      "bytes": 4947053072,
+      "sha256": "6ed49ae0915d664a68625c31f0080cf90caede4220c25eb0274785a07e0f8096"
+    },
+    "transformer/diffusion_pytorch_model-00009-of-00010.safetensors": {
+      "bytes": 5149147192,
+      "sha256": "a3bc50d398d2b335f9481728e7ccba1d77d9b6b17134974e34eed42f531ae424"
+    },
+    "transformer/diffusion_pytorch_model-00010-of-00010.safetensors": {
+      "bytes": 2193350184,
+      "sha256": "71f2fc5413fb96e9c9a9729c81bd9c01f144c2afe544af3b3bc12e275249e3b9"
+    },
+    "transformer/diffusion_pytorch_model.safetensors.index.json": {
+      "bytes": 138099,
+      "sha256": "e59801970ddf7796dbc89e47f459252bb18517a8034ee271e40ca44696df25a5"
+    },
+    "writer/manifest.json": {
+      "bytes": 80,
+      "sha256": "1d42628ac852cc2bb15fe34590cafe8415fe23a9dd5dd2ae933cc73edcf5f4e6"
+    },
+    "writer/writer_correction.safetensors": {
+      "bytes": 8301653704,
+      "sha256": "0877e8dc2b5ad040be10bf475e17df6a5f1e1feb000e657d74f7e0968c441114"
+    }
+  },
+  "merge": {
+    "alpha": 384,
+    "folded_refiner_projections": 12,
+    "note": "BF16 addmm accumulation order can differ across GPU/cuBLAS builds (sub-ulp); bitwise equality with the official exporter is certified by export_packed_merged.py --verify",
+    "quantized_projections": 300,
+    "rank": 384,
+    "rola_tensors": 400,
+    "scale": 1.0
+  },
+  "producer": "scripts/sparkstreamer/export_packed_merged_offline.py",
+  "schema": "sparkstreamer.packed-merged.v1",
+  "source_checkpoint": {
+    "adapter_sha256": "3dd29f0868da1d9a76a958813f2bc6a3997fe0189a90f62cdcf40ebaed0f6163",
+    "directory": "/mnt/workspace/liuyuxi/SparkWM_final/hf-release/SparkStreamer-H3-33B-158F-4Step-FP8/SparkStreamer-H3-33B-158F-4Step-FP8",
+    "manifest_sha256": "0299ce5d78a945079bdf61a7fa0490737340cfb2797cf07e2257dfcb3d32ede6",
+    "step": 600,
+    "weights": "live"
+  },
+  "verify": "offline-replica: the copied MXFP8 kernel was verified bitwise against an independent torch reference on this host; official export_packed_merged.py --verify (bitwise adapter-arm vs merged-arm) is pending on a driver>=580 machine",
+  "publication_check": {
+    "checked_against": "huggingface.co/alibabagroup/SparkStreamer-H3-33B-158F-4Step-FP8 (current main tree, 2026-12-05)",
+    "adapter_sha256": "3dd29f0868da1d9a76a958813f2bc6a3997fe0189a90f62cdcf40ebaed0f6163",
+    "adapter_sha256_matches_published_lfs_oid": true,
+    "manifest_sha256": "0299ce5d78a945079bdf61a7fa0490737340cfb2797cf07e2257dfcb3d32ede6",
+    "manifest_sha256_matches_published_file": true
+  }
+}

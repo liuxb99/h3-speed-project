@@ -1,0 +1,63 @@
+{
+  "audio_channels": 2,
+  "audio_hop_length": 800,
+  "audio_latent_channels": 32,
+  "audio_sampling_rate": 32000,
+  "dtype": "bfloat16",
+  "entries": [
+    {
+      "latent_frames_per_channel": 255,
+      "shape": [
+        2,
+        32,
+        255
+      ],
+      "tensor_key": "silence_153f",
+      "video_frames": 153,
+      "waveform_samples_per_channel": 204000
+    },
+    {
+      "latent_frames_per_channel": 263,
+      "shape": [
+        2,
+        32,
+        263
+      ],
+      "tensor_key": "silence_158f",
+      "video_frames": 158,
+      "waveform_samples_per_channel": 210400
+    },
+    {
+      "latent_frames_per_channel": 283,
+      "shape": [
+        2,
+        32,
+        283
+      ],
+      "tensor_key": "silence_170f",
+      "video_frames": 170,
+      "waveform_samples_per_channel": 226400
+    }
+  ],
+  "format": "h3.158f.v1",
+  "normalization": "audio_vae.config.latents_mean_std",
+  "posterior": "mode",
+  "schema": "sparkstreamer_h3_silence_v1",
+  "tensor": {
+    "bytes": 102968,
+    "crc32c_b64": "HmbLMg==",
+    "digest": "0afe52dbd44e639c01b2922ebab60f0bbc6ceebae4971441559350c69d92d261",
+    "generation": "1787377164898029",
+    "md5_b64": "lXTxomWw3tqSP9WVLjt3Fg==",
+    "metadata": {
+      "artifact": "official-audiovae-encoded-stereo-zero-waveform",
+      "format": "h3.158f.v1",
+      "normalization": "audio_vae.config.latents_mean_std",
+      "posterior": "mode",
+      "sampling_rate": "32000"
+    },
+    "path": "latent-wds/minimax-h3-158f-768p-nomind-v1/support/h3_silence_153_158_170.safetensors",
+    "tensor_data_digest": "ca45aed7a9a369aab6ab070ea8cca2f8c77680691feb064b56cf343548c70673"
+  },
+  "waveform": "real_stereo_zero_waveform"
+}
