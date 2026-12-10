@@ -1,6 +1,6 @@
 # 統一引擎比較表（Agent E）
 
-更新時間：2026-12-10T21:12:39+08:00（自動彙整 RESULTS/*.jsonl，3 筆記錄）
+更新時間：2026-12-11T03:41:45+08:00（自動彙整 RESULTS/*.jsonl，16 筆記錄）
 
 規格來源：BENCH_SPEC v1。T1=768×448×49f、T2=960×544×124f、T3=1344×768×124f 有聲 MP4。標準 prompt=fox documentary、seed=42124。
 
@@ -21,20 +21,37 @@
 | 引擎 | Tier | 模式 | prompt | seed | 冷啟動 | 暖啟動 | E2E | 峰值RSS(MB) | Swap峰(GB) | Strata前/後 | 判定 | 筆數 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | cpu-python-port | PoC-1 | cold | standard | None | — | — | —s | — | — | ?/? | PASS | 1 |
+| mmh3 | T1 | cold | standard | None | — | — | 24.6s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/? | PASS | 6 |
+| mmh3 | T2 | cold | standard | None | — | — | 53.8s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded | PASS | 2 |
+| mmh3 | T3 | cold | standard | None | — | — | 0.2s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded | FAIL/PASS | 5 |
 | mmh3 (Rust/Metal) | PoC-2 | cold | standard | None | — | — | 43.1s | — | — | ?/? | PASS | 1 |
 
 ## 三、領先候選 T2 連續穩定性（10 支協議）
 
-（尚無 T2 PASS 記錄）
+### mmh3（2/10 支）
+
+| # | 時間 | E2E(s) | RSS峰(MB) | Swap(GB) |
+|---|---|---|---|---|
+| 1 | 2026-12-10T22:48:27 | 53.8 | — | — |
+| 2 | 2026-12-11T00:54:34 | 69.6 | — | — |
+
+失敗率：0/2；min/median/max：54/70/70s
+
 ## 四、Strata 負載影響
 
 （本輪尚未執行「Strata 同時輕負載」对照组；BENCH_SPEC 要求每候選引擎至少 1 組）
 
-前後 health check 零變化：PASS（before ok=True, after ok=True）
+前後 health check 零變化：CHECK（before ok=False, after ok=False）
 
 ## 五、T3 速度目標判定（≤180s / ≤120s / ≤90s / 挑戰 ≤60s）
 
-（尚無 T3 實測）
+| 引擎 | E2E(s) | 達成階段 |
+|---|---|---|
+| mmh3 | 0.2 | ≤60s 挑戰 |
+| mmh3 | 45.1 | ≤60s 挑戰 |
+| mmh3 | 68.7 | ≤90s 第三階段 |
+| mmh3 | 125.2 | ≤180s 第一階段 |
+| mmh3 | 145.2 | ≤180s 第一階段 |
 
 ---
 *自動產生：agent-e/harness/collect.py。資料來源 RESULTS/*.jsonl；基線引用見各列來源欄。不得以降規（解析度/幀數/無聲）冒充達標。*
