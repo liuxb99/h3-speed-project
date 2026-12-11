@@ -1028,7 +1028,7 @@ fn decode_timed(
 /// What the DiT of `file` with the adapters `options` asks for is kept under, with those adapters
 /// and the files they come from.
 #[cfg(any(feature = "cuda", feature = "metal"))]
-fn dit_key(
+pub(crate) fn dit_key(
     file: &SafeTensors,
     options: &std::collections::HashMap<&str, &str>,
 ) -> Result<(crate::resident::DitKey, Adapters), Box<dyn Error>> {
@@ -1045,7 +1045,7 @@ fn dit_key(
 
 /// Adapters with the files they come from, in the order they apply.
 #[cfg(any(feature = "cuda", feature = "metal"))]
-type Adapters = Vec<(String, mmh3_core::worker::Adapter)>;
+pub(crate) type Adapters = Vec<(String, mmh3_core::worker::Adapter)>;
 
 /// The patch of `--patch` and the LoRA of `--lora` with the files they come from, in the order they
 /// apply, since they do not commute. A patch applies as adapters at full strength.
