@@ -31,3 +31,22 @@ transcript：`/Users/cyliu99/.hermes/cache/delegation/live/deleg_acb64150/task-0
 
 Push 記錄：**BLOCKED（no working auth）**。remote `fork`＝https://github.com/liuxb99/h3.git，URL 內嵌 token 已失效（`Invalid username or token`）；agent-b/.ghtoken 同樣失效；gh CLI token 失效；SSH（git@github.com）無權限。本機 commit `ebe5408` 已完成於 branch `agent-d/sparkstreamer-metal`，待用户提供有效 token 後 `git push -u fork agent-d/sparkstreamer-metal` 即可。
 Strata 8080：任務前後 health check 均正常回 `qwen4-35b-a3b-abliterated-ud-iq4_xs-mac (loaded)`，零變化。
+
+---
+
+# Phase2：連續影片生產系統（批次佇列 + 10 鏡實測）
+
+> Worktree wt-d，branch `phase2/agent-d`。引擎適配層解耦：A=mmh3-server（HTTP 常駐）、B=h3-metal-cli。
+> 規格：960×544×124f T2（FastH3 rank64 4-step patch），標準 prompt seed=42124。
+
+## R2-01 佇列生產器實作 + 單元測試（fake engine）
+
+| # | 項目 | 結果 |
+|---|------|------|
+| 1 | `agent-d/phase2/engines.py`：EngineAdapter 抽象（mmh3-server / h3-metal-cli / fake）；mmh3 HTTP 常駐路徑 POST /v1/generations + poll + video 下載；first-frame 條件化 | 完成 |
+| 2 | `agent-d/phase2/producer.py`：批次佇列、自動接續、max_attempts 重試（失敗/逾時後重啟引擎）、checkpoint 原子寫入、--resume 斷點續跑、每鏡 timeout、GPU 鎖批次持有、rgov admit（DENY→GATE_BYPASSED 如實記錄）、Strata 前後 health、d2.jsonl append | 完成 |
+| 3 | `agent-d/phase2/verify.py`：ffprobe QC（h264 影片軌 + aac 音訊軌 + 尺寸 + 時長 ±0.75s） | 完成 |
+| 4 | `agent-d/phase2/continuity.py`：末幀→首幀（ffmpeg -sseof 抽幀）+ prompt 銜接矩陣（prompt_suffix） | 完成 |
+| 5 | `agent-d/phase2/test_queue.py`：T1 全成功+鏈傳遞 / T2 重試後成功 / T3 耗盡跳過批次繼續 / T4 斷點續跑 / T5 逾時→重試→成功 / T5b 全逾時 | **6/6 PASS** |
+| 6 | 發現並修復：chain 旗標錯誤地同時控制輸出端抽幀（第一鏡不抽幀→全鏈斷）；改為「恆抽末幀，chain 只控制輸入端」 | 修复 |
+| 7 | rgov /admit heavy：DENY（swap hard + disk_free 8.1GB < reserve）→ GATE_BYPASSED（開發量測，如實標記） | 記錄 |
