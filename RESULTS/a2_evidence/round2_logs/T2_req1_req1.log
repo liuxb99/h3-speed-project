@@ -1,0 +1,33 @@
+serving on 127.0.0.1:8834, jobs in /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/round2_jobs
+generation 6b1b87660000 begins
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.9 s
+encoded 54 tokens in 0.6 s
+encoded 54 prompt tokens on a worker in 3.5 s
+960×544, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:54130 takes every step, 19338 tokens split 1 ways
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 13.8 s
+added /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers at strength 1 in 7.3 s
+worker session with 127.0.0.1:54131 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 7.8 s
+step 1/4 at sigma 1.0000 in 18.3 s
+step 2/4 at sigma 0.9730 in 13.9 s
+step 3/4 at sigma 0.9231 in 13.6 s
+step 4/4 at sigma 0.8000 in 13.6 s
+worker 127.0.0.1:54130 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.3 s
+decoded chunk 0 in 3.3 s, 167 MiB back
+decoded chunk 1 in 2.6 s, 167 MiB back
+decoded chunk 2 in 3.1 s, 167 MiB back
+decoded chunk 3 in 2.8 s, 167 MiB back
+decoded chunk 4 in 2.8 s, 167 MiB back
+decoded chunk 5 in 3.0 s, 167 MiB back
+decoded chunk 6 in 2.7 s, 167 MiB back
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 20.6 s
+decoded the audio in 0.7 s
+wrote /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/round2_jobs/6b1b87660000/video.mp4 in 0.0 s
+generation 6b1b87660000 wrote /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/round2_jobs/6b1b87660000/video.mp4
