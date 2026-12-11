@@ -3,67 +3,317 @@
  "manifest": "shots_10_d3.jsonl",
  "engine": "mmh3-server",
  "created_ts": "2026-12-11T18:55:47+0800",
- "updated_ts": "2026-12-11T19:48:10+0800",
+ "updated_ts": "2026-12-12T01:04:27+0800",
  "shots": {
   "d3s01": {
-   "status": "failed",
-   "attempts": 1,
-   "max_attempts": 3,
-   "e2e_s": 165.39,
-   "output": null,
-   "qc": null,
-   "error": "engine restart failed: server startup timeout",
-   "cont_frame": null,
-   "cont_frame_used": null,
-   "updated_ts": "2026-12-11T19:03:33+0800"
-  },
-  "d3s02": {
-   "status": "failed",
-   "attempts": 1,
-   "max_attempts": 3,
-   "e2e_s": 307.9,
-   "output": null,
-   "qc": null,
-   "error": "engine restart failed: server startup timeout",
-   "cont_frame": null,
-   "cont_frame_used": null,
-   "updated_ts": "2026-12-11T19:13:31+0800"
-  },
-  "d3s03": {
-   "status": "failed",
-   "attempts": 1,
-   "max_attempts": 3,
-   "e2e_s": 11.18,
-   "output": null,
-   "qc": null,
-   "error": "engine restart failed: server startup timeout",
-   "cont_frame": null,
-   "cont_frame_used": null,
-   "updated_ts": "2026-12-11T19:18:16+0800"
-  },
-  "d3s04": {
-   "status": "failed",
-   "attempts": 1,
-   "max_attempts": 3,
-   "e2e_s": 317.55,
-   "output": null,
-   "qc": null,
-   "error": "engine restart failed: server startup timeout",
-   "cont_frame": null,
-   "cont_frame_used": null,
-   "updated_ts": "2026-12-11T19:31:47+0800"
-  },
-  "d3s05": {
-   "status": "running",
+   "status": "done",
    "attempts": 2,
    "max_attempts": 3,
-   "e2e_s": 536.5,
-   "output": null,
-   "qc": null,
-   "error": "poll failed: timed out",
-   "cont_frame": null,
+   "e2e_s": 262.23,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s01.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s01_last.png",
    "cont_frame_used": null,
-   "updated_ts": "2026-12-11T19:48:10+0800"
+   "updated_ts": "2026-12-12T00:26:02+0800"
+  },
+  "d3s02": {
+   "status": "done",
+   "attempts": 2,
+   "max_attempts": 3,
+   "e2e_s": 269.79,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s02.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s02_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s01_last.png",
+   "updated_ts": "2026-12-12T00:30:32+0800"
+  },
+  "d3s03": {
+   "status": "done",
+   "attempts": 2,
+   "max_attempts": 3,
+   "e2e_s": 257.77,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s03.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s03_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s02_last.png",
+   "updated_ts": "2026-12-12T00:34:50+0800"
+  },
+  "d3s04": {
+   "status": "done",
+   "attempts": 2,
+   "max_attempts": 3,
+   "e2e_s": 241.63,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s04.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s04_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s03_last.png",
+   "updated_ts": "2026-12-12T00:38:52+0800"
+  },
+  "d3s05": {
+   "status": "done",
+   "attempts": 3,
+   "max_attempts": 3,
+   "e2e_s": 253.18,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s05.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s05_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s04_last.png",
+   "updated_ts": "2026-12-12T00:43:05+0800"
+  },
+  "d3s06": {
+   "status": "done",
+   "attempts": 1,
+   "max_attempts": 3,
+   "e2e_s": 243.78,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s06.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s06_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s05_last.png",
+   "updated_ts": "2026-12-12T00:47:09+0800"
+  },
+  "d3s07": {
+   "status": "done",
+   "attempts": 1,
+   "max_attempts": 3,
+   "e2e_s": 262.73,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s07.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s07_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s06_last.png",
+   "updated_ts": "2026-12-12T00:51:32+0800"
+  },
+  "d3s08": {
+   "status": "done",
+   "attempts": 1,
+   "max_attempts": 3,
+   "e2e_s": 256.98,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s08.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s08_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s07_last.png",
+   "updated_ts": "2026-12-12T00:55:50+0800"
+  },
+  "d3s09": {
+   "status": "done",
+   "attempts": 1,
+   "max_attempts": 3,
+   "e2e_s": 260.06,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s09.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s09_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s08_last.png",
+   "updated_ts": "2026-12-12T01:00:10+0800"
+  },
+  "d3s10": {
+   "status": "done",
+   "attempts": 1,
+   "max_attempts": 3,
+   "e2e_s": 256.93,
+   "output": "/Users/cyliu99/AI/h3-phase2/wt-d/RESULTS/videos/d3-batch1/d3s10.mp4",
+   "qc": {
+    "video": {
+     "codec_name": "h264",
+     "codec_type": "video",
+     "width": 1344,
+     "height": 768,
+     "duration": "5.166667",
+     "nb_frames": "124"
+    },
+    "audio": {
+     "codec_name": "aac",
+     "codec_type": "audio",
+     "sample_rate": "32000",
+     "duration": "5.166656",
+     "nb_frames": "163"
+    },
+    "reasons": [],
+    "duration_s": 5.167,
+    "expect_s": 5.167
+   },
+   "error": null,
+   "cont_frame": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s10_last.png",
+   "cont_frame_used": "/Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/frames/d3s09_last.png",
+   "updated_ts": "2026-12-12T01:04:27+0800"
   }
  }
 }
