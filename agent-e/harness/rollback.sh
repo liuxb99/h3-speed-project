@@ -25,12 +25,12 @@ case "$cmd" in
     cur=$(git rev-parse --short HEAD)
     git checkout agent-a/h3speed 2>/dev/null || true
     git reset --hard "$tag"
-    echo "OK: 主線 $cur -> $tag（回滾完成）"
+    echo "OK: mainline ${cur} -> ${tag} (rollback done)"
     ;;
   *)
     tag="$cmd"
     git show-ref --verify --quiet "refs/tags/$tag" || { echo "ERROR: tag $tag 不存在" >&2; exit 1; }
     git checkout "$tag"
-    echo "OK: detached HEAD -> $tag（觀察模式；回到主線: git checkout agent-a/h3speed）"
+    echo "OK: detached HEAD -> ${tag} (observe mode; back to mainline: git checkout agent-a/h3speed)"
     ;;
 esac
