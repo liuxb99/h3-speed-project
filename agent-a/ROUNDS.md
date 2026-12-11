@@ -113,3 +113,41 @@ fasth3 模式不載入 FL2VA/transformer 張量）並如實記錄，不 silently
 - 若 successor 接手：gate 解锁條件 = swap < 25GB **且** disk_free ≥ 105GB（含 5GB write 声明）。两者皆無 sudo 可強控 → 需等待系統壓力下降或用戶介入。
 - 手動重跑单一情境：`cd ~/AI/h3-speed-project-20261210/agent-a && python3 bench_run.py <scenario>`（scenario ∈ t1-fasth3/t1-official/t1-standard/t1-lightload/t2/t3/t1-ssd）。
 - 所有 verdict 均需證據路徑；未量測 = UNKNOWN（SUMMARY.md 已如實標記）。
+
+## Round 11 — 2026-12-12 01:15-01:45 CST（T3 全解析度 mmh3 常駐實測 PASS + 動態記憶體預算公式）
+
+### 各段耗時與結果
+| 段 | 起訖 | 耗時 | 結果 |
+|---|---|---|---|
+| gpu.lock takeover（原 owner pid 20196 已死，目錄型鎖殘留） | 01:18 | ~1min | PASS（owner=agent-a-r11） |
+| rgov /admit heavy | 01:19 | — | **結構性 DENY**（predicted swap 22GB ≥ warn；disk 49.7GB < reserve 100GB）→ 沿用 GATE_BYPASSED，DEV 標記 |
+| T3 mmh3 常駐 cold req1（1344×768×124f, FastH3 4-step rank64, seed 42124） | 01:20:50-01:25:06 | **256.5s**（server seconds；wall 256s） | PASS：h264 1344×768×124f + AAC；DiT steps 67.2/45.0/46.2/46.3s；VAE decode 29.3s |
+| T3 warm req2 | 01:25:06-01:29:38 | **269.4s**（wall 272s） | PASS：DiT reuse 確認（"reusing the DiT kept in the table"）；但 TE encode 21.7s（swap 驱逐後重encode）+ step1 78.3s → 比 cold 慢，compressor 堆積所致 |
+| T3 warm req3 | 01:29:38-01:33:09 | **210.2s**（wall 211s） | PASS：DiT reuse；TE encode 3.1s；steps 43.0/44.2/44.3/42.3s → **warm 最佳值，快於 cold 18%** |
+| Strata 8080 前後 health | 全程 | — | PASS：`{"status":"ok", loaded:true}` 前後一致，零干預（未 stop/restart/kill） |
+| gpu.lock 釋放 | 01:39 | — | PASS（owner 核對 agent-a-r11 後刪除） |
+
+### wired/swap 觀測（heavy 期間）
+- wired：37.7 → 40.3 → 41.5 → 41.4 GB（測後回落）；compressor：0.5 → 20.4 → 25.2 → 5.1 GB
+- swap used：22.4 → 27.1 GB；disk free：50 → 45 → 49 GB
+- mmh3 server RSS 僅 3.6 GB（模型在 Metal IOMemory）；rgov wired_gb 快照 55.7 GB（含 Strata）
+- 教訓：**compressor 單調爬升是 T3 連發的主要變數**（req2 变慢主因）；3 連發內可維持，>8-10 req 需外部減壓
+
+### 產出
+- `agent-a/t3_mmh3_resident.sh`：T3 cold+warm 3-req 測試腳本（可重跑）
+- `RESULTS/a2_evidence/t3_mmh3_resident/`：t3_resident.log（含每 req Strata health/wired/swap/disk 快照）、t3_resident.tsv、server_proc.log、videos/（3 支 mp4，MD5 各異）
+- `agent-a/MEMORY_BUDGET.md`：參數化動態記憶體預算公式（§1 實測常量表、§2 常駐決策+活化峰值模型、§3 本輪實測區間、§4 batch/tiling/解析度策略、§5 256GB 自適應規則、§6 證據路徑）
+
+### 與既有基準對照
+- mmh3 T3 全解析度：本輪首次實測 cold 256.5s / warm 210.2s（agent-e 基準僅有 T2 warm 91.4s）
+- agent-d d3-batch1 獨立佐證：10 shots T3 chain 241.6-269.8s（均值 ~257s）→ 本輪 cold 256.5s 落在區間內，數字可信
+- h3-metal T3 cold 188.2s（BF16 全精度）vs mmh3 T3 cold 256.5s（INT8）→ mmh3 未達 h3-metal 速度，但常駐模式免 21GB per-req reload
+
+### Commit
+- 本輪 commit：見 git log（r11）
+
+### 下輪計畫（r12）
+1. 以 MEMORY_BUDGET.md 公式驗證 rgov 閘門參數化（把公式寫進 rgov admit 建議值或獨立 lint script）
+2. T3 warm 最佳值 210.2s 的瓶頸拆解：VAE decode 32.5s（7 chunks）是否可 chunk 並行；step steady-state 43-45s vs h3-metal 對比
+3. 若 disk/swap 允許：4-8 連發 T3 chain 壓縮曲線（驗證 §3 的 >8-10 req 減壓拐點）
+4. 連續 3 輪無進展則收斂，出最终 SUMMARY

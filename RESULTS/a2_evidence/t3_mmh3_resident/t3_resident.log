@@ -1,0 +1,40 @@
+=== T3 mmh3 resident cold+warm Sat Dec 12 01:20:47 CST 2026 ===
+--- strata_before 01:20:47 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 23552.00M  used = 22369.12M  free = 1182.88M  (encrypted)
+vm_stat free=2296538. inactive=1735849. wired=2662387. compressor=32595.
+/dev/disk3s1s1   926Gi    13Gi    50Gi    21%    487k  520M    0%   /
+server_pid=12720 port=8098
+server_ready_after_s=2
+--- server_ready 01:20:50 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 23552.00M  used = 22361.12M  free = 1190.88M  (encrypted)
+vm_stat free=2290147. inactive=1739902. wired=2469569. compressor=32594.
+/dev/disk3s1s1   926Gi    13Gi    50Gi    21%    487k  520M    0%   /
+T3_cold_req1 id=6b1c30f20000 submitted
+T3_cold_req1 id=6b1c30f20000 state=done seconds=256.512587458 wall_s=256
+--- T3_cold_req1_done 01:25:06 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 28672.00M  used = 27697.12M  free = 974.88M  (encrypted)
+vm_stat free=591102. inactive=1759352. wired=2642353. compressor=1335397.
+/dev/disk3s1s1   926Gi    13Gi    45Gi    23%    487k  468M    0%   /
+T3_warm_req2 id=6b1c31f20001 submitted
+T3_warm_req2 id=6b1c31f20001 state=done seconds=269.42916525 wall_s=272
+--- T3_warm_req2_done 01:29:38 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 24576.00M  used = 23394.06M  free = 1181.94M  (encrypted)
+vm_stat free=1098142. inactive=1403772. wired=2719643. compressor=1654027.
+/dev/disk3s1s1   926Gi    13Gi    49Gi    21%    487k  510M    0%   /
+T3_warm_req3 id=6b1c33020002 submitted
+T3_warm_req3 id=6b1c33020002 state=done seconds=210.193737959 wall_s=211
+--- T3_warm_req3_done 01:33:09 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 24576.00M  used = 23314.06M  free = 1261.94M  (encrypted)
+vm_stat free=479547. inactive=2386718. wired=2716075. compressor=333400.
+/dev/disk3s1s1   926Gi    13Gi    49Gi    21%    487k  510M    0%   /
+--- strata_after 01:33:09 ---
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+total = 24576.00M  used = 23314.06M  free = 1261.94M  (encrypted)
+vm_stat free=479226. inactive=2386871. wired=2716054. compressor=333400.
+/dev/disk3s1s1   926Gi    13Gi    49Gi    21%    487k  510M    0%   /
+T3_RESIDENT_DONE rc=0 Sat Dec 12 01:33:10 CST 2026
