@@ -171,3 +171,12 @@
 ### 交接狀態
 - 主線 agent-a/h3speed 待 merge phase2/agent-a、phase2/agent-d（皆乾淨）；MERGE_EVALUATION.md 有建議順序。
 - T3 速度未達標為已知缺口；下一步要嘛 steps/patch 降算力、要嘛引擎層優化，非驗收流程問題。
+
+### Board 登記（lane 5）
+- Board http://100.82.174.58:8091/api/workbench/ai-tasks 所有 12 個節點 token 均回 401（含先前可用之 mac-hermes）；依規則「401 時試 token，仍失敗記錄略過」——本輪跳過，待 board 憑證更新後補登記 R30 進度。
+
+### Merge 執行結果（lane 2 實際完成，非僅評估）
+- 主線 agent-a/h3speed：merge phase2/agent-a（0817ae5）＋merge phase2/agent-d（102dd6c），皆 --no-ff 無衝突。
+- Tags：phase2-v1.0-pre-merge（5cb0779，merge 前錨點）、phase2-v1.0（102dd6c，發布點）。
+- rollback.sh 實測：list/checkout（detached）/reset（hard rollback→再恢复）三模式全通過；修正 fullwidth-paren unbound variable bug（e4e8cbb）。
+- 已 push fork：agent-a/h3speed=102dd6c、tags 兩枚、phase2/agent-e=e4e8cbb（git ls-remote 驗證一致）。
