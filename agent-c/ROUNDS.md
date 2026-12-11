@@ -26,3 +26,13 @@
 - **PoC-2（mmh3 Metal 實跑）**：`mmh3 generate 480×256×39f --steps 2 --attention sol --sparse-start 0 --lora pdmd_2step_rank128`。首次 480×272 被拒（height 需 32 倍數）→ 改 256 成功，**EXIT=0**。TE 20.0s、DiT load 13.2s、step1 5.3s、step2 1.3s、VAE decode 1.7s；產出 `agent-c/poc_mmh3_sol_pdmd.mp4`（ffprobe 驗證 1.625s 有效）。Strata 8080 前後健康、零變化。证据：`agent-c/poc_mmh3.log`、`RESULTS/c.jsonl`。
 
 **Result：** 兩輪 PoC 均完成且 PASS；結論見 `agent-c/REPORT.md`。
+## Round 3 — AnyFlow2 四步調度整合進 mmh3 Metal 引擎＋smoke 驗證（2026-12-12）
+
+**Actions：**
+- 修復 `agent-c/convert_anyflow2_mmh3.py` 兩個 bug：(1) `read_tensor` 回傳 flat 1-D，block-LoRA 區段未 reshape → 新增 `lora2d()` 依 header shape reshape；(2) qkv 融合誤將 B vstack 成 `[out_total, r]`，引擎要求 `up.shape == [weight.shape[0], down.shape[0]]`（block-diagonal `[21504, 3r]`）→ 改 blockdiag(Bq,Bk,Bv)，且 alpha＝融合後 rank（768）使 scale=1.0；另比照 `tools/models/diffusers_lora.py` 對 `mlp.fc1` 做 GEGLU 半區對調（diffusers up-half-first → DiT gate-half-first）。
+- 執行轉換：產出 `models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors`（7.8GB，208 adapters，qkv A `[768,5376]`／B `[21504,768]`，全部 F32＋alpha BF16 scalar）＋重寫 4-head bank（true per-step heads，video delta_vs_base 0.0004–0.0007、audio 0.0001–0.0003）。
+- 引擎側（main checkout `agent-a/h3speed` 未提交變更）：`--schedule anyflow2` 強制 `--steps 4`、shift 12/3，於 patch 前注入 head sigmas（`set_head_sigmas`）；`--patch` 走 `add_lora` 全強度。
+- **R11 smoke（PASS）**：`mmh3 generate 480×256×33f --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank --lora anyflow2_..._mmh3`，gpu.lock owner=`agent-c-r11-anyflow2-smoke`，EXIT=0。bank applied to 4 layers/tensors、208 LoRA adapters added、4 steps @ sigmas [1.0, 0.9677, 0.9, 0.6667] 各 ~1.0s、TE 2.9s、DiT load 9.7s、VAE decode 0.9s。ffprobe 驗證 mp4：480×256 h264 39 frames 1.625s＋AAC。證據：scratch `anyflow2_r11_smoke.log`／`anyflow2_r11_smoke.mp4`。
+- 環境：memory free 68%、swap used 21.9GB；Strata 8080 未被觸碰（low-res 推理，未過 heavy gate 需求）。
+
+**Result：** AnyFlow2 四步調度＋head bank＋block LoRA 完整整合進 mmh3 Metal 引擎並通過 480×256 smoke（EXIT=0）。下一輪：960×544／1344×768 完整推理＋與 CPU 4-step PoC 對拍。
