@@ -1,0 +1,36 @@
+=== R12 smoke start 2026-12-12 06:46:23 ===
+--- pre: swap/disk/strata ---
+vm.swapusage: total = 23552.00M  used = 21950.31M  free = 1601.69M  (encrypted)
+/dev/disk3s5   926Gi   833Gi    46Gi    95%    1.6M  481M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 2.0 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 10.7 s
+480×256, 39 frames (1.62 s), 58 text tokens, 4 steps, seed 42124
+step 1/4 at sigma 1.0000 in 1.2 s
+step 2/4 at sigma 0.9677 in 1.1 s
+step 3/4 at sigma 0.9000 in 1.1 s
+step 4/4 at sigma 0.6667 in 1.1 s
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 1.0 s
+decoded the audio in 0.2 s
+wrote /Users/cyliu99/.hermes/cache/scratch/anyflow2_r12_smoke.mp4 in 0.0 s
+EXIT=0 E2E_WALL_S=19
+--- post: swap/disk/strata ---
+vm.swapusage: total = 23552.00M  used = 21950.31M  free = 1601.69M  (encrypted)
+/dev/disk3s5   926Gi   833Gi    46Gi    95%    1.6M  482M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+--- ffprobe ---
+codec_name=h264
+width=480
+height=256
+avg_frame_rate=24/1
+nb_read_frames=39
+duration=1.625000
+codec_name=aac
+sample_rate=32000
+channels=2
+-rw-------  1 cyliu99  staff  829617 Dec 12 06:46 /Users/cyliu99/.hermes/cache/scratch/anyflow2_r12_smoke.mp4
+=== R12 smoke done 2026-12-12 06:46:42 exit=0 ===
