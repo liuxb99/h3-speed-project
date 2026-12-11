@@ -127,6 +127,8 @@ class MMH3ServerAdapter(EngineAdapter):
         binp = self.cfg["bin"]
         jobs_dir = self.cfg["jobs_dir"]
         os.makedirs(jobs_dir, exist_ok=True)
+        # 舊 server 可能尚未釋放 port（前次 stop 後殘留）→ 先等
+        self._wait_port_free(timeout_s=self.cfg.get("port_free_timeout_s", 90))
         logf = open(self.cfg.get("server_log", os.path.join(jobs_dir, "..", "server.log")), "ab")
         cmd = [binp, "server",
                "--listen", f"127.0.0.1:{self.cfg.get('port', 8097)}",
@@ -138,7 +140,7 @@ class MMH3ServerAdapter(EngineAdapter):
         self.proc = subprocess.Popen(cmd, stdout=logf, stderr=subprocess.STDOUT,
                                      start_new_session=True)
         t0 = time.time()
-        deadline = t0 + self.cfg.get("startup_timeout_s", 180)
+        deadline = t0 + self.cfg.get("startup_timeout_s", 420)
         while time.time() < deadline:
             if self.proc.poll() is not None:
                 return False, f"server exited rc={self.proc.returncode} (see {self.cfg.get('server_log')})"
@@ -148,6 +150,19 @@ class MMH3ServerAdapter(EngineAdapter):
             except Exception:
                 time.sleep(2)
         return False, "server startup timeout"
+
+    def _wait_port_free(self, timeout_s=90):
+        """等待舊 server 釋放 port（restart 後殘留 socket 導致 connection refused/timeout）。"""
+        import socket
+        port = self.cfg.get("port", 8097)
+        t0 = time.time()
+        while time.time() - t0 < timeout_s:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.settimeout(1)
+                if s.connect_ex(("127.0.0.1", port)) != 0:
+                    return True
+            time.sleep(2)
+        return False
 
     def generate(self, shot, out_path, cont_frame, timeout_s):
         t0 = time.time()
@@ -172,16 +187,30 @@ class MMH3ServerAdapter(EngineAdapter):
                                 e2e_s=time.time() - t0,
                                 error=f"POST /v1/generations -> {status}: {str(resp)[:300]}")
         job_id = resp["id"]
-        # poll
+        # poll：單次 HTTP timeout 拉長＋瞬態錯誤寬限（全解析度下 server 運算忙，
+        # /v1/generations/<id> 可能超過 10s 才回應；舊版一次 poll 異常即判死 rc=-92）
         poll = self.cfg.get("poll_interval_s", 2)
+        poll_http_timeout = self.cfg.get("poll_http_timeout_s", 30)
+        poll_err_grace_s = self.cfg.get("poll_err_grace_s", 240)
         deadline = t0 + timeout_s
         state = "unknown"
+        err_since = None
+        last_err = None
         while time.time() < deadline:
             try:
-                st = http_json(f"{self.base}/v1/generations/{job_id}", timeout=10)
+                st = http_json(f"{self.base}/v1/generations/{job_id}",
+                               timeout=poll_http_timeout)
+                err_since = None
             except Exception as e:
-                return EngineResult(False, rc=-92, e2e_s=time.time() - t0,
-                                    error=f"poll failed: {e}", job_id=job_id)
+                last_err = e
+                if err_since is None:
+                    err_since = time.time()
+                elif time.time() - err_since > poll_err_grace_s:
+                    return EngineResult(False, rc=-92, e2e_s=time.time() - t0,
+                                        error=f"poll failed (grace {poll_err_grace_s}s exceeded): {e}",
+                                        job_id=job_id)
+                time.sleep(poll)
+                continue
             state = st.get("state")
             if state == "done":
                 break

@@ -200,7 +200,7 @@ def default_engine_cfg(engine, batch_id, runs_dir):
                 "port": 8097,
                 "jobs_dir": os.path.join(runs_dir, "jobs_mmh3"),
                 "server_log": os.path.join(runs_dir, "server.log"),
-                "startup_timeout_s": 180}
+                "startup_timeout_s": 420}
     if engine == "h3-metal-cli":
         return {"bin": os.path.expanduser("~/AI/h3-metal/h3-metal/h3"),
                 "model_dir": os.path.expanduser("~/AI/h3-metal/MiniMax-H3"),
