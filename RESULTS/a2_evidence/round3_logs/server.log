@@ -1,0 +1,40 @@
+serving on 127.0.0.1:8835, jobs in /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/round3_jobs
+generation 6b1bb6930000 begins
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.7 s
+encoded 54 tokens in 0.4 s
+encoded 54 prompt tokens on a worker in 3.2 s
+960×544, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64163 takes every step, 19338 tokens split 1 ways
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 14.1 s
+added /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers at strength 1 in 6.8 s
+worker session with 127.0.0.1:64164 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+generation 6b1bb6930000 failed: No such file or directory (os error 2)
+generation 6b1bb6b70001 begins
+encoded 54 tokens in 7.1 s
+encoded 54 prompt tokens on a worker in 7.2 s
+960×544, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64163 takes every step, 19338 tokens split 1 ways
+worker session with 127.0.0.1:64213 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+generation 6b1bb6b70001 failed: No such file or directory (os error 2)
+generation 6b1bb6ca0002 begins
+encoded 54 tokens in 2.4 s
+encoded 54 prompt tokens on a worker in 2.5 s
+960×544, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64163 takes every step, 19338 tokens split 1 ways
+worker session with 127.0.0.1:64236 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+generation 6b1bb6ca0002 failed: No such file or directory (os error 2)
+generation 6b1bb6d80003 begins
+encoded 54 tokens in 3.4 s
+encoded 54 prompt tokens on a worker in 3.4 s
+1344×768, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64163 takes every step, 37764 tokens split 1 ways
+worker session with 127.0.0.1:64257 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+generation 6b1bb6d80003 failed: No such file or directory (os error 2)
