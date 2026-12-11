@@ -1,6 +1,6 @@
 # 統一引擎比較表（Agent E）
 
-更新時間：2026-12-11T05:14:22+08:00（自動彙整 RESULTS/*.jsonl，28 筆記錄）
+更新時間：2026-12-12T02:31:22+08:00（自動彙整 RESULTS/*.jsonl，33 筆記錄）
 
 規格來源：BENCH_SPEC v1。T1=768×448×49f、T2=960×544×124f、T3=1344×768×124f 有聲 MP4。標準 prompt=fox documentary、seed=42124。
 
@@ -26,8 +26,10 @@
 | h3-metal | T2 | cold | standard | 42124 | 107.8s | — | 107.8s | — | — | ok/ok | FAIL/PASS | 2 |
 | h3-metal | T3 | cold | standard | 42124 | 188.2s | — | 188.2s | — | — | ok/ok | FAIL/PASS | 2 |
 | mmh3 | T1 | cold | standard | None | — | — | 24.6s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/? | PASS | 6 |
-| mmh3 | T2 | cold | standard | None | — | — | 53.8s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded | PASS | 2 |
-| mmh3 | T3 | cold | standard | None | — | — | 0.2s | — | — | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded | FAIL/PASS | 5 |
+| mmh3 | T2 | cold | standard | None | 84.5s | — | 53.8s | 4065.3 | 27.5 | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/ok | PASS | 3 |
+| mmh3 | T2 | warm | standard | 42124 | — | 91.4s | 91.4s | 3093.7 | 27.5 | ok/ok | FAIL/PASS | 2 |
+| mmh3 | T3 | cold | standard | None | 200.6s | — | 0.2s | 21730.6 | 21.7 | qwen4-35b-a3b-abliterated-ud-iq4_xs-mac:loaded/ok | FAIL/PASS | 6 |
+| mmh3 | T3 | warm | standard | 42124 | — | 201.1s | 201.1s | 20547.1 | 21.6 | ok/ok | PASS | 1 |
 | mmh3 (Rust/Metal) | PoC-2 | cold | standard | None | — | — | 43.1s | — | — | ?/? | PASS | 1 |
 
 ## 三、領先候選 T2 連續穩定性（10 支協議）
@@ -40,14 +42,16 @@
 
 失敗率：0/1；min/median/max：108/108/108s
 
-### mmh3（2/10 支）
+### mmh3（4/10 支）
 
 | # | 時間 | E2E(s) | RSS峰(MB) | Swap(GB) |
 |---|---|---|---|---|
 | 1 | 2026-12-10T22:48:27 | 53.8 | — | — |
 | 2 | 2026-12-11T00:54:34 | 69.6 | — | — |
+| 3 | 2026-12-11T06:18:26+08:00 | 84.5 | 4065.3 | 27.5 |
+| 4 | 2026-12-11T06:19:51+08:00 | 91.4 | 3093.7 | 27.5 |
 
-失敗率：0/2；min/median/max：54/70/70s
+失敗率：0/4；min/median/max：54/84/91s
 
 ## 四、Strata 負載影響
 
@@ -65,6 +69,8 @@
 | mmh3 | 125.2 | ≤180s 第一階段 |
 | mmh3 | 145.2 | ≤180s 第一階段 |
 | h3-metal | 188.2 | 未達標 |
+| mmh3 | 200.6 | 未達標 |
+| mmh3 | 201.1 | 未達標 |
 
 ---
 *自動產生：agent-e/harness/collect.py。資料來源 RESULTS/*.jsonl；基線引用見各列來源欄。不得以降規（解析度/幀數/無聲）冒充達標。*
