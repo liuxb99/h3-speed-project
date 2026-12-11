@@ -1,0 +1,12 @@
+lock_acquired 18:51:29
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+strata_health_before={"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "
+rgov_admit={"error": "auth"}
+swap_before=total = 41984.00M  used = 40661.62M  free = 1322.38M  (encrypted)
+disk_free_before=37Gi
+server_pid=12949 started 18:51:29
+server_ready_after_s=2
+status_before_reqs={"generating":null,"generations":0,"memory":{"free":115448659968,"total":115448725504},"models":[],"queued":0}
+T2_req1 id=6b1bd5b30000 state=done seconds=111.100550625 wall_s=112 loaded_lines=3 letgo_lines=0 dit_reuse_lines=1 swap=total = 49152.00M  used = 47355.94M  free = 1796.06M  (encrypted) log=round3_logs/T2_req1_req1.log
+T2_req2 id=6b1bd62d0001 state=done seconds=119.762885541 wall_s=121 loaded_lines=0 letgo_lines=0 dit_reuse_lines=1 swap=total = 44032.00M  used = 42667.12M  free = 1364.88M  (encrypted) log=round3_logs/T2_req2_req2.log
+T2_req3 id=6b1bd6b00002 state=done seconds=111.768057167 wall_s=112 loaded_lines=0 letgo_lines=0 dit_reuse_lines=1 swap=total = 74752.00M  used = 73070.69M  free = 1681.31M  (encrypted) log=round3_logs/T2_req3_req3.log

@@ -1,0 +1,21 @@
+lock_acquired 13:17:23
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+strata_health_before={"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "
+rgov_admit={"error": "auth"}
+swap_before=total = 36352.00M  used = 35271.75M  free = 1080.25M  (encrypted)
+disk_free_before=47Gi
+server_pid=82550 started 13:17:24
+server_ready_after_s=2
+status_before_reqs={"generating":null,"generations":0,"memory":{"free":115448659968,"total":115448725504},"models":[],"queued":0}
+T2_req1 id=6b1b87660000 state=done seconds=114.153287125 wall_s=116 loaded_lines=4 letgo_lines=0 log=round2_logs/T2_req1_req1.log
+T2_req2 id=6b1b87da0001 state=done seconds=179.831598916 wall_s=181 loaded_lines=1 letgo_lines=0 log=round2_logs/T2_req2_req2.log
+T2_req3 id=6b1b888f0002 state=done seconds=127.888398709 wall_s=129 loaded_lines=1 letgo_lines=0 log=round2_logs/T2_req3_req3.log
+T3_req4 id=6b1b89100003 state=done seconds=281.15008575 wall_s=283 loaded_lines=1 letgo_lines=0 log=round2_logs/T3_req4_req4.log
+--- v1/status after ---
+{"generating":null,"generations":4,"memory":{"free":64932113632,"total":115448725504},"models":["text_encoder","video_vae","dit"],"queued":0}
+strata_after=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+strata_health_after={"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "
+swap_after=total = 71680.00M  used = 70012.12M  free = 1667.88M  (encrypted)
+disk_free_after=12Gi
+a2_round2_warmstart.sh: line 116: 82550 Terminated: 15          "$BIN" server --listen 127.0.0.1:$PORT --models "$SRC/models" --jobs "$EV/round2_jobs" > "$LOG" 2>&1
+done 13:29:18

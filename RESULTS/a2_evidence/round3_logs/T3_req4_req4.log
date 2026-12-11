@@ -1,0 +1,9 @@
+generation 6b1bb6d80003 begins
+encoded 54 tokens in 3.4 s
+encoded 54 prompt tokens on a worker in 3.4 s
+1344×768, 124 frames (5.17 s), 54 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64163 takes every step, 37764 tokens split 1 ways
+worker session with 127.0.0.1:64257 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+generation 6b1bb6d80003 failed: No such file or directory (os error 2)

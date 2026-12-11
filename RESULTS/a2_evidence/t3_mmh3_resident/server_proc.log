@@ -1,0 +1,83 @@
+serving on 127.0.0.1:8098, jobs in /Users/cyliu99/.cache/mmh3/jobs
+generation 6b1c30f20000 begins
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.3 s
+encoded 58 tokens in 0.6 s
+encoded 58 prompt tokens on a worker in 3.1 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:52724 takes every step, 37768 tokens split 1 ways
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 9.8 s
+added /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers at strength 1 in 8.2 s
+worker session with 127.0.0.1:52725 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+reusing the DiT kept in the table, 1 of its 1 adapters already applied
+step 1/4 at sigma 1.0000 in 67.2 s
+step 2/4 at sigma 0.9730 in 45.0 s
+step 3/4 at sigma 0.9231 in 46.2 s
+step 4/4 at sigma 0.8000 in 46.3 s
+worker 127.0.0.1:52724 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.3 s
+decoded chunk 0 in 4.4 s, 330 MiB back
+decoded chunk 1 in 4.1 s, 330 MiB back
+decoded chunk 2 in 4.1 s, 330 MiB back
+decoded chunk 3 in 4.0 s, 330 MiB back
+decoded chunk 4 in 4.1 s, 330 MiB back
+decoded chunk 5 in 4.1 s, 330 MiB back
+decoded chunk 6 in 4.0 s, 330 MiB back
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 29.3 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c30f20000/video.mp4 in 0.0 s
+generation 6b1c30f20000 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c30f20000/video.mp4
+generation 6b1c31f20001 begins
+encoded 58 tokens in 21.7 s
+encoded 58 prompt tokens on a worker in 21.8 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:52724 takes every step, 37768 tokens split 1 ways
+worker session with 127.0.0.1:53102 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+reusing the DiT kept in the table, 1 of its 1 adapters already applied
+step 1/4 at sigma 1.0000 in 78.3 s
+step 2/4 at sigma 0.9730 in 45.3 s
+step 3/4 at sigma 0.9231 in 44.8 s
+step 4/4 at sigma 0.8000 in 45.8 s
+worker 127.0.0.1:52724 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+decoded chunk 0 in 4.5 s, 330 MiB back
+decoded chunk 1 in 4.5 s, 330 MiB back
+decoded chunk 2 in 4.5 s, 330 MiB back
+decoded chunk 3 in 4.5 s, 330 MiB back
+decoded chunk 4 in 4.5 s, 330 MiB back
+decoded chunk 5 in 4.6 s, 330 MiB back
+decoded chunk 6 in 4.6 s, 330 MiB back
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 32.4 s
+decoded the audio in 0.6 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c31f20001/video.mp4 in 0.0 s
+generation 6b1c31f20001 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c31f20001/video.mp4
+generation 6b1c33020002 begins
+encoded 58 tokens in 3.1 s
+encoded 58 prompt tokens on a worker in 3.1 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:52724 takes every step, 37768 tokens split 1 ways
+worker session with 127.0.0.1:53559 ended: this build shares steps that attend densely, and this run asks for sparse attention
+warning: opening a shared run: a rank refused a session: this build shares steps that attend densely, and this run asks for sparse attention
+reusing the DiT kept in the table, 1 of its 1 adapters already applied
+step 1/4 at sigma 1.0000 in 43.0 s
+step 2/4 at sigma 0.9730 in 44.2 s
+step 3/4 at sigma 0.9231 in 44.3 s
+step 4/4 at sigma 0.8000 in 42.3 s
+worker 127.0.0.1:52724 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+decoded chunk 0 in 4.6 s, 330 MiB back
+decoded chunk 1 in 4.6 s, 330 MiB back
+decoded chunk 2 in 4.5 s, 330 MiB back
+decoded chunk 3 in 4.6 s, 330 MiB back
+decoded chunk 4 in 4.6 s, 330 MiB back
+decoded chunk 5 in 4.6 s, 330 MiB back
+decoded chunk 6 in 4.4 s, 330 MiB back
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 32.5 s
+decoded the audio in 0.6 s
+wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c33020002/video.mp4 in 0.0 s
+generation 6b1c33020002 wrote /Users/cyliu99/.cache/mmh3/jobs/6b1c33020002/video.mp4
