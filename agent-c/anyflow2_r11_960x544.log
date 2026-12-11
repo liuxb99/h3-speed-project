@@ -1,0 +1,14 @@
+encoded 15 prompt tokens with 0 pictures, 0 clips and 0 sounds in 1.6 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 11.2 s
+960×544, 39 frames (1.62 s), 15 text tokens, 4 steps, seed 0
+step 1/4 at sigma 1.0000 in 4.8 s
+step 2/4 at sigma 0.9677 in 4.7 s
+step 3/4 at sigma 0.9000 in 4.6 s
+step 4/4 at sigma 0.6667 in 4.5 s
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 4.9 s
+decoded the audio in 0.2 s
+wrote /Users/cyliu99/.hermes/cache/scratch/anyflow2_r11_960x544.mp4 in 0.0 s

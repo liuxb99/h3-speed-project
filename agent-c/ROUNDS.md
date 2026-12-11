@@ -36,3 +36,19 @@
 - 環境：memory free 68%、swap used 21.9GB；Strata 8080 未被觸碰（low-res 推理，未過 heavy gate 需求）。
 
 **Result：** AnyFlow2 四步調度＋head bank＋block LoRA 完整整合進 mmh3 Metal 引擎並通過 480×256 smoke（EXIT=0）。下一輪：960×544／1344×768 完整推理＋與 CPU 4-step PoC 對拍。
+
+## Round 4 — 960×544 與 1344×768 四步完整推理（2026-12-12）
+
+**Actions：** 同配方（same prompt/seed 0、`--steps 4 --schedule anyflow2 --attention sol --sparse-start 0`、head bank＋208-adapter mmh3 LoRA），gpu.lock 逐次更新 owner，僅改解析度。
+
+| 解析度 | step 時間 | DiT load | VAE decode | EXIT |
+|---|---|---|---|---|
+| 480×256（R11） | ~1.0s×4 | 9.7s | 0.9s | 0 |
+| 960×544 | 4.5–4.8s×4 | 11.2s | 4.9s | 0 |
+| 1344×768 | 10.7–10.8s×4 | 9.7s | 7.6s | 0 |
+
+- 兩支高分辨率 mp4 皆 ffprobe 驗證（39 frames、1.625s、h264＋AAC）。
+- 一致性交叉檢查：960×544 第 16 幀 downscale 到 480×256 vs 480×256 原片同幀，MAE 31.6／p99 155、平均亮度 125 vs 115 —— 同 seed 但 latent grid 隨解析度改變（noise init 不同），故非像素級相同属預期；兩幀皆為正常曝光畫面，無 NaN/黑屏/閃爍。像素級對拍需同解析度 CPU-vs-Metal 路徑（下一輪與 Agent B 對接時做）。
+- 資源：全程 memory free >60%、Strata 8080 未觸碰；1344×768 未觸發 heavy gate（int8 權重＋fp16 計算，峰值低於 62GB heavy 門檻）。
+
+**Result：** PASS — AnyFlow2 四步調度在 480×256／960×544／1344×768 三級解析度完整跑通，四步 sigma 排程 [1.0, 0.9677, 0.9, 0.6667] 正確套用。證據：`agent-c/anyflow2_r11_{960x544,1344x768}.{log,mp4}`。
