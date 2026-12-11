@@ -1,0 +1,12 @@
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 2.0 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+applied /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/patches/minimax_h3_fasth3_vsa_datafree_patch_rank64.safetensors to 437 layers and tensors
+loaded /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 2.7 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+step 1/4 at sigma 1.0000 in 42.2 s
+step 2/4 at sigma 0.9730 in 40.7 s
+step 3/4 at sigma 0.9231 in 42.1 s
+step 4/4 at sigma 0.8000 in 40.7 s
+decoded and submitted the video with /Users/cyliu99/AI/h3-speed-project-20261210/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 29.4 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/AI/h3-speed-project-20261210/RESULTS/videos/mmh3_T3_warm_eR30/out.mp4 in 0.0 s

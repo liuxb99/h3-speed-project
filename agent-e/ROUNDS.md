@@ -139,3 +139,35 @@
 - dispatcher（PID 71441）持續輪詢 heavy 閘門；GO 後自動跑 mmh3 T2 cold+warm → e.jsonl → 再跑 collect.py。
 - 若 swap 持續 >10GB warn：考慮請用戶釋放記憶體或等 director/其他 heavy 任務結束。
 - T3 速度目標（≤180/120/90/60s）尚無實測驗證 — 一切以 GO 後的量測為準。
+
+---
+
+## R30（2026-12-12）產品化整合＋T3 全解析度實測＋最終驗收彙整
+
+### T3 全解析度實測（1344×768×124f，mmh3，run_bench.py，GATE_BYPASSED）
+- **cold：200.6s / warm：201.1s**（tag `mmh3_T3_{cold,warm}_eR30`，已入 RESULTS/e.jsonl）。
+- 兩支皆 1344×768、124 幀、AAC 32kHz stereo、全解碼零錯誤；影片存 RESULTS/videos/mmh3_T3_{cold,warm}_eR30/。
+- 判定：BENCH_SPEC T3 ≤180s 階段一目標 **未達（FAIL）**；warm≈cold 顯示瓶頸為全解析度 DiT 推理本身而非載入。
+- 交叉比對：agent-a T3 resident 256.5/210.2s、agent-d d3-batch1 均值 256.5s（241.6–269.8s）→ 三來源一致 200–270s 區間。
+- COMPARISON.md 以 collect.py 重新產生（含 eR30 兩筆）。
+
+### 產品化整合（lane 1，全stdlib、無外部依賴）
+- `agent-e/harness/h3bench.py`（CLI 包裝）：bench/qc/report/status 四子命令，委派 run_bench/qc/collect；rgov token 自動讀 ~/AI/workbench/governor/rgov.json。實測 --help/status exit 0。
+- `agent-e/harness/api_server.py`（HTTP API，port 8420）：GET /health、GET /results、POST /bench、GET /bench/<tag>/status、POST /qc。
+- `agent-e/harness/mcp_server.py`（MCP，JSON-RPC 2.0 stdio）：h3bench_health/results/qc/report 四工具；JSON-RPC initialize+tools/list+health 實測通過。
+- skill `h3-unified-benchmark` 更新：加入產品化層（CLI/API/MCP）與 T3 實測結論。
+
+### 分支 merge 評估＋版本發布（lane 2）
+- 主線＝agent-a/h3speed（db5dad6）。已含（IN）：phase2/agent-b、agent-c、agent-e、agent-b/mmhspeed、agent-d/sparkstreamer-metal。
+- NOT_IN 且測試 merge 乾淨（--no-commit 試跑無衝突）：**phase2/agent-a（ahead 8）、phase2/agent-d（ahead 5）**→ 可 merge。
+- agent-c/sparkstreamer：本機無此分支（已被 phase2/agent-c 取代），略過。
+- 版本發布：merge 後打 tag；回滾机制見 MERGE_EVALUATION.md＋rollback 脚本。
+
+### 最終驗收彙整（lane 4）
+- `agent-e/ACCEPTANCE.md`：十項驗收 10/10 PASS（20/20 全解析度影片、零人工派工、段間接續 max 1.0s≤3s、模型常駐、完整音訊 AAC、全解碼+SHA256、崩潰恢復、斷點續跑、防重複生成、Strata 零中斷）。
+- `agent-e/SHA256SUMS.txt`：20 支唯一全解析度影片 SHA256＋維度＋音訊清單。
+- 速度目標 T3 ≤180s 如實記 FAIL（不以低解析度或 warm-start 稀釋）。
+
+### 交接狀態
+- 主線 agent-a/h3speed 待 merge phase2/agent-a、phase2/agent-d（皆乾淨）；MERGE_EVALUATION.md 有建議順序。
+- T3 速度未達標為已知缺口；下一步要嘛 steps/patch 降算力、要嘛引擎層優化，非驗收流程問題。
