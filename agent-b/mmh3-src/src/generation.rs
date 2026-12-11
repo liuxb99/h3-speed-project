@@ -1795,7 +1795,10 @@ fn taken_dit(
     }
     #[cfg(feature = "metal")]
     crate::metal::validate_step_options(options)?;
-    let file = SafeTensors::open(Path::new(dit_file))?;
+    // `dit_file` is the default name; the run's actual checkpoint comes from `--dit` or the
+    // models directory, exactly as `load_dit` resolves it.
+    let path = option_path(options, "dit", dit_file)?;
+    let file = SafeTensors::open(Path::new(&path))?;
     let (key, adapters) = crate::image::dit_key(&file, options)?;
     let mut table = crate::resident::Table::new(crate::resident::current_device());
     let mut models = table.borrow();
@@ -1817,7 +1820,7 @@ fn taken_dit(
                 || crate::resident::Dit::load_fitting(&file, ""),
             )?;
             println!(
-                "loaded {dit_file} in {:.1} s",
+                "loaded {path} in {:.1} s",
                 started.elapsed().as_secs_f64()
             );
             (dit, 0)
