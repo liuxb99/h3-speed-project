@@ -1,0 +1,7 @@
+lock_acquired 10:36:20
+strata_before=qwen4-35b-a3b-abliterated-ud-iq4_xs-mac
+rgov_admit={"error": "auth"}
+gate_status=GATE_BYPASSED (rgov heavy structural DENY; H3_BENCH_SKIP_GATE precedent)
+server_pid=21142 started 10:36:20
+server_ready_after_s=2
+req1 req=1 id=6b1b61a60000 state=done seconds=268.343730167 wall_s=271
