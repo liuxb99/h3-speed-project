@@ -1,0 +1,47 @@
+=== R16b start Sat Dec 12 19:06:08 CST 2026 ===
+strata-pre: OK
+ready after 5s
+after-startup rss=13712KB used = 24014.06M
+shot1(std) job=6b1d2aa70000
+shot1 E2E=158s
+shot1 bytes=11640723
+after-shot1 rss=5965424KB used = 24403.88M
+shot2(dance) job=6b1d2b450001
+shot2 E2E=132s
+shot2 bytes=11174263
+after-shot2 rss=6297248KB used = 24403.88M
+shot3(official) job=6b1d2bc90002
+shot3 E2E=133s
+shot3 bytes=8544818
+after-shot3 rss=6850256KB used = 24395.88M
+shot4(dance) job=6b1d2c4e0003
+shot4 E2E=138s
+shot4 bytes=11174263
+after-shot4 rss=5677024KB used = 24395.88M
+shot5(official) job=6b1d2cd80004
+shot5 E2E=133s
+shot5 bytes=8544818
+after-shot5 rss=6112544KB used = 24395.88M
+shot6(std) job=6b1d2d5d0005
+shot6 E2E=132s
+shot6 bytes=11640723
+after-shot6 rss=6372816KB used = 24395.88M
+shot7(official) job=6b1d2de10006
+shot7 E2E=133s
+shot7 bytes=8544818
+after-shot7 rss=6554112KB used = 24395.88M
+shot8(std) job=6b1d2e660007
+shot8 E2E=133s
+shot8 bytes=11640723
+after-shot8 rss=7038176KB used = 24395.88M
+shot9(dance) job=6b1d2eeb0008
+shot9 E2E=132s
+shot9 bytes=11174263
+after-shot9 rss=7341968KB used = 24395.88M
+shot10(stdrep) job=6b1d2f6f0009
+shot10 E2E=133s
+shot10 bytes=11640723
+after-shot10 rss=7516240KB used = 24387.88M
+strata-post: OK
+end rss=7516240KB used = 24387.88M
+R16B-DONE

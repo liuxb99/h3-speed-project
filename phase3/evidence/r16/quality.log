@@ -1,0 +1,24 @@
+=== A/V sync (ffprobe durations) ===
+std video=5.166667,124 audio=5.166656
+dance video=5.166667,124 audio=5.166656
+official video=5.166667,124 audio=5.166656
+stdrep video=5.166667,124 audio=5.166656
+=== keyframes ===
+dance_f1.png
+dance_f124.png
+dance_f31.png
+dance_f62.png
+dance_f93.png
+official_f1.png
+official_f124.png
+official_f31.png
+official_f62.png
+official_f93.png
+std_f1.png
+std_f124.png
+std_f31.png
+std_f62.png
+std_f93.png
+=== determinism PSNR ===
+shot10-vs-shot1: average:inf
+done

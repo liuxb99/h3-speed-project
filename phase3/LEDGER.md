@@ -635,3 +635,27 @@ R15 SYNC 實測（fox seed 42124, tau=1.6, 50 層, tokens=37768）：
 - step1 殘留 +0.8–1.2s：掃描後 ~10s idle 仍部分再壓縮（swap 滿）；邊際收益遞減，不再追。
 - **判定：採用，預設 ON。** Stage 2（≤150s）PASS 維持且余量扩大；Stage 3（≤120s）內部 ~129.5s 如實標記未達。
 
+
+## R16–R18：整合全規格實測＋品質驗證＋10鏡連續驗收 — 全數 PASS（10/10，零 OOM）
+
+整合版本＝phase3/main ead5c22（R07 fused GEMM＋R11 VAE b12＋R15b warm-sweep 預設 ON＋tau=1.6）。
+實測：10 鏡連續生成（std 狐狸／dance 街舞／official 雨夜東京輪替，全部 seed=42124、1344×768×124f、
+AnyFlow2 四步、完整音訊），server + POOL_LIMIT_GB=3，evidence/r16/。
+
+**R16 整合＋固定 seed 基準比較 — PASS**
+- 10/10 鏡成功；warm E2E 132–138s（均值 ~133s）；shot1 冷擊 158s（含模型載入）。
+- 確定性：同 prompt+seed 位元組級一致（std ×4=11,640,723B；dance ×3=11,174,263B；official ×3=8,544,818B）；
+  shot10 vs shot1 PSNR=inf；與 R12 基準 c_fp16.mp4 PSNR=inf → **Phase 3 全部最佳化零品質回归**。
+- A/V 同步：四片皆 video 5.166667s/124f vs audio 5.166656s（Δ=11μs）— PASS。
+
+**R17 品質驗證（人物/臉/手/舞蹈/大幅動作/背景/音訊）— PASS（附已知限制）**
+- dance f1/f62/f93：臉 PASS（飛髮遮擋但結構一致）、手/肢體 PASS、動作姿態 PASS、熔解偽影 PASS。
+- official f31/f62：雨傘/雨滴/手持 PASS、霓虹背景 PASS、人物 PASS。
+- std 狐狸：毛髮 PASS、背景大致 PASS；**腿部 FAIL（後腿融合、爪與地面滲合）＝基線模型既有行為**
+  （與 R12 基準像素一致，非 Phase 3 回归；四步 AnyFlow2 LoRA＋tau=1.6 對四足高速步態的已知弱點）。如實標記。
+
+**R18 10鏡連續驗收 — PASS**
+- 零失敗、零 OOM；swap 24.0→24.4GB 持平；Strata 8080 前後 health OK（單路推理纪律維持）。
+- 伺服器 RSS 5.97→7.52GB（10 鏡，後段 ~+180MB/鏡漂移）；ps RSS 不含 Metal 分配，留待 R19 40 鏡確認是否平台。
+- **Stage 2（≤150s）：PASS，warm 均值 ~133s，余量 17s。Stage 3（≤120s）：未達（內部 ~129.5s 地板），如實標記。**
+
