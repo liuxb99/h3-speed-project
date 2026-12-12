@@ -16,6 +16,61 @@ use mmh3_core::{
 
 const NORM_EPSILON: f32 = 1e-5;
 
+/// R11 VAE phase profiling. `MMH3_VAE_PROFILE=1` measures; `MMH3_VAE_SYNC=1` adds a full
+/// device sync after each phase so per-phase wall clock is honest attribution instead of
+/// "wherever the async Metal queue happened to block". Zero cost when unset.
+mod vae_profile {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    pub static SETUP: AtomicU64 = AtomicU64::new(0);
+    pub static EXPAND: AtomicU64 = AtomicU64::new(0);
+    pub static ATTN: AtomicU64 = AtomicU64::new(0);
+    pub static FF: AtomicU64 = AtomicU64::new(0);
+    pub static PROJ: AtomicU64 = AtomicU64::new(0);
+    pub static PIXELS: AtomicU64 = AtomicU64::new(0);
+    pub static WALL: AtomicU64 = AtomicU64::new(0);
+
+    pub fn enabled() -> bool {
+        std::env::var_os("MMH3_VAE_PROFILE").is_some()
+    }
+    pub fn sync() -> bool {
+        std::env::var_os("MMH3_VAE_SYNC").is_some()
+    }
+    pub fn measure<T>(
+        device: &crate::Device,
+        slot: &AtomicU64,
+        body: impl FnOnce() -> crate::Result<T>,
+    ) -> crate::Result<T> {
+        if !enabled() {
+            return body();
+        }
+        let start = Instant::now();
+        let value = body()?;
+        if sync() {
+            device.synchronize()?;
+        }
+        slot.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        Ok(value)
+    }
+    pub fn reset() {
+        for slot in [&SETUP, &EXPAND, &ATTN, &FF, &PROJ, &PIXELS, &WALL] {
+            slot.store(0, Ordering::Relaxed);
+        }
+    }
+    pub fn report() {
+        if !enabled() {
+            return;
+        }
+        let secs = |slot: &AtomicU64| slot.load(Ordering::Relaxed) as f64 / 1e9;
+        eprintln!(
+            "VAE-PHASES setup={:.2}s expand={:.2}s attn={:.2}s ff={:.2}s proj={:.2}s pixels={:.2}s wall={:.2}s",
+            secs(&SETUP), secs(&EXPAND), secs(&ATTN), secs(&FF),
+            secs(&PROJ), secs(&PIXELS), secs(&WALL)
+        );
+    }
+}
+
 /// Target video rows of the final DiT call, in (t, y, x) order after the DWD AdaLN.
 pub struct DwdFeatures {
     pub(crate) values: Array,
@@ -132,15 +187,20 @@ impl MetalDwdDecoder {
         if grid.video_rows() == 0 || features.values.shape() != [grid.video_rows() / 4, INPUT] {
             return Err(Error::new("invalid DWD feature grid".into()));
         }
+        let wall_start = std::time::Instant::now();
+        vae_profile::reset();
         let w = &self.weights;
         let device = &w.device;
-        let attention = [
-            Attention::new(device, &grid, false)?,
-            Attention::new(device, &grid, true)?,
-        ];
-        let half = attends_in_half(device, w.attention_precision, HEAD);
-        let norm = Array::from_f32(device, 1, HEAD, &[1.0; HEAD])?;
-        let mut hidden = {
+        let (attention, half, norm) = vae_profile::measure(device, &vae_profile::SETUP, || {
+            let attention = [
+                Attention::new(device, &grid, false)?,
+                Attention::new(device, &grid, true)?,
+            ];
+            let half = attends_in_half(device, w.attention_precision, HEAD);
+            let norm = Array::from_f32(device, 1, HEAD, &[1.0; HEAD])?;
+            Ok((attention, half, norm))
+        })?;
+        let mut hidden = vae_profile::measure(device, &vae_profile::EXPAND, || {
             let expanded = self.linear(&features.values, "feature_expand")?;
             let registers = w.vector("register_tokens")?;
             let hidden = Array::empty(device, grid.rows(), DIM)?;
@@ -159,32 +219,36 @@ impl MetalDwdDecoder {
                 hidden.len(),
                 false,
             )?;
-            hidden
-        };
+            Ok(hidden)
+        })?;
         for index in 0..LAYERS {
             let block = format!("blocks.{index}");
-            {
+            hidden = vae_profile::measure(device, &vae_profile::ATTN, || {
                 let normalized = w.norm(&hidden, &format!("{block}.norm1"), NORM_EPSILON)?;
                 let qkv = self.linear(&normalized, &format!("{block}.attn.to_qkv"))?;
                 let attended = attention[index % 2].forward(&qkv, &norm, half)?;
                 let delta = self.linear(&attended, &format!("{block}.attn.to_out"))?;
-                hidden = hidden.add_scaled(&delta, &w.vector(&format!("{block}.scale1"))?)?;
-            }
+                hidden.add_scaled(&delta, &w.vector(&format!("{block}.scale1"))?)
+            })?;
 
-            let normalized = w.norm(&hidden, &format!("{block}.norm2"), NORM_EPSILON)?;
-            let w1 = format!("{block}.ff.w1");
-            let activated = if w.linear_precision == LinearPrecision::Int8 && w.is_int8(&w1) {
-                let packed = normalized.pack(Packing::Rotate, w.linear_precision)?;
-                w.linear_swiglu_prepacked(&packed, None, &w1)?
-            } else {
-                self.linear(&normalized, &w1)?.swiglu()?
-            };
-            let delta = self.linear(&activated, &format!("{block}.ff.w2"))?;
-            hidden = hidden.add_scaled(&delta, &w.vector(&format!("{block}.scale2"))?)?;
+            hidden = vae_profile::measure(device, &vae_profile::FF, || {
+                let normalized = w.norm(&hidden, &format!("{block}.norm2"), NORM_EPSILON)?;
+                let w1 = format!("{block}.ff.w1");
+                let activated = if w.linear_precision == LinearPrecision::Int8 && w.is_int8(&w1) {
+                    let packed = normalized.pack(Packing::Rotate, w.linear_precision)?;
+                    w.linear_swiglu_prepacked(&packed, None, &w1)?
+                } else {
+                    self.linear(&normalized, &w1)?.swiglu()?
+                };
+                let delta = self.linear(&activated, &format!("{block}.ff.w2"))?;
+                hidden.add_scaled(&delta, &w.vector(&format!("{block}.scale2"))?)
+            })?;
         }
 
-        let video = hidden.slice(0, grid.video_rows(), 0, DIM)?;
-        let normalized = w.norm(&video, "norm_out", NORM_EPSILON)?;
+        let normalized = vae_profile::measure(device, &vae_profile::PROJ, || {
+            let video = hidden.slice(0, grid.video_rows(), 0, DIM)?;
+            w.norm(&video, "norm_out", NORM_EPSILON)
+        })?;
         let frames = grid.output_frames();
         let (height, width) = (grid.height * PATCH, grid.width * PATCH);
         let pixels = Array::empty(device, 3, frames * height * width)?;
@@ -204,27 +268,36 @@ impl MetalDwdDecoder {
                     0,
                     DIM,
                 )?;
-                let projected = self.linear(&rows, name)?;
+                let projected = vae_profile::measure(device, &vae_profile::PROJ, || {
+                    self.linear(&rows, name)
+                })?;
                 let values = count * patch_frames * height * width * 3;
-                device.run(
-                    "dwd_pixels",
-                    &[&projected.buffer, &pixels.buffer],
-                    &[
-                        values as u32,
-                        frames as u32,
-                        position as u32,
-                        patch_frames as u32,
-                        height as u32,
-                        width as u32,
-                        PATCH as u32,
-                    ],
-                    values,
-                    false,
-                )?;
+                vae_profile::measure(device, &vae_profile::PIXELS, || {
+                    device.run(
+                        "dwd_pixels",
+                        &[&projected.buffer, &pixels.buffer],
+                        &[
+                            values as u32,
+                            frames as u32,
+                            position as u32,
+                            patch_frames as u32,
+                            height as u32,
+                            width as u32,
+                            PATCH as u32,
+                        ],
+                        values,
+                        false,
+                    )
+                })?;
                 position += count * patch_frames;
             }
         }
         debug_assert_eq!(position, frames);
+        vae_profile::WALL.fetch_add(
+            wall_start.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        vae_profile::report();
         Ok(MetalVideoFrames {
             start: 0,
             pixels,

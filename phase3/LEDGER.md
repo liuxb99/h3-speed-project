@@ -471,3 +471,26 @@ R11 步驟：
   111-byte JSON 收場；已改成 R10b 同款 Location→poll→/video 下載模式後重跑成功。
 - Stage2 ≤150s：**PASS（server warm ~137s）**。Stage3 ≤120s：缺口 ~17s → R11 VAE 攻堅。
 
+
+### R11 實測進度：VAE 瓶頸定位與 tile-batching A/B（2026-12-12）
+
+**修正：dwd.rs 量測點打錯路** — R11 首版把 vae_profile 裝在 `crates/mmh3-metal/src/vae/dwd.rs`
+（MetalDwdDecoder pixel refiner），但正式產線 decode 走 `vae.rs` 的 MetalVideoDecoder：
+`decode_chunks() → fill_canvas()`（CPU gather → tiles() 批次 → 逐 tile blend）。dwd.rs 在
+1344×768 canonical 路徑從未被呼叫，故 probe 無輸出。已在 vae.rs 補 conv_profile 模块
+（GATHER/TILES/BLEND/COPY/WALL，同 MMH3_VAE_PROFILE / MMH3_VAE_SYNC 閘門）。
+
+**VAE tile-batching A/B（seed 42124，tau=1.6，canonical QUALITY）**：
+| run | MMH3_VAE_BATCH | VAE wall | 輸出 |
+|---|---|---|---|
+| p1/p2 | 1（預設，逐 tile） | 25.9s | baseline |
+| b6 | 6 | 22.9s（−3.0s） | PSNR=inf vs p1 |
+| b12 | 12 | 22.5s（−3.4s） | PSNR=inf vs p1 |
+
+- 新增 `MMH3_VAE_BATCH=N` 旋鈕（default 1＝現行行為）：video tiles 的 GEMM 本來就跨 tile
+  併列（rows=patches×tiles），attention 每 tile 獨立（reshape [tokens, tiles*3*dim] 後逐
+  head 跨 1297 rows），blend 邏輯已支援 batch>1 → 批次化純屬 GEMM 利用率優化，無語義改變。
+- **PSNR=inf**：H264 輸出逐 bit 相同 → 批次化零精度代價，可放心入產線。
+- 6→12 僅再 −0.4s：GEMM 行數 7782→15564 趨飽和，**22.5s 大頭不在 GEMM 行數** →
+  待 SYNC profile 分解 gather/tiles/blend/copy 找真瓶頸。
+- 預期收益：−3.4s（25.9→22.5）。Stage3 缺口 ~17s → server warm 138−3.4 ≈ 135s，仍缺口 ~15s。

@@ -1,0 +1,14 @@
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 2.5 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 12.1 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+step 1/4 at sigma 1.0000 in 25.5 s, Sol-Attn routed 13.2%
+step 2/4 at sigma 0.9677 in 25.7 s, Sol-Attn routed 13.8%
+step 3/4 at sigma 0.9000 in 25.8 s, Sol-Attn routed 14.0%
+step 4/4 at sigma 0.6667 in 25.7 s, Sol-Attn routed 14.1%
+decoded and submitted the video with /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 25.9 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r11/vae_p1.mp4 in 0.0 s

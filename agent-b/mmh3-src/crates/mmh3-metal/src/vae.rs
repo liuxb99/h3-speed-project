@@ -24,6 +24,66 @@ pub use mmh3_core::vae::{DEFAULT_TILE_OVERLAP_MIN, DEFAULT_TILE_SIZE};
 /// sixteen or so beyond which a larger batch is hardly faster, at about a gigabyte of activations.
 const BATCH_TOKENS: usize = 16384;
 
+/// R11: phase profiling of the production VAE path. The counters in `dwd::vae_profile` only see the
+/// pixel refiner, which canonical H3 runs never call — this module sees the conv/ViT decoder that
+/// the 25.9 s is actually made of. Same env gating: `MMH3_VAE_PROFILE=1` prints the breakdown,
+/// `MMH3_VAE_SYNC=1` additionally drains the Metal queue after each phase so GPU work is charged
+/// to the phase that launched it instead of whichever phase happened to sync next.
+mod conv_profile {
+    use crate::Device;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    pub static GATHER: AtomicU64 = AtomicU64::new(0);
+    pub static TILES: AtomicU64 = AtomicU64::new(0);
+    pub static BLEND: AtomicU64 = AtomicU64::new(0);
+    pub static COPY: AtomicU64 = AtomicU64::new(0);
+    pub static WALL: AtomicU64 = AtomicU64::new(0);
+    pub static CALLS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn enabled() -> bool {
+        std::env::var_os("MMH3_VAE_PROFILE").is_some()
+    }
+
+    pub fn sync() -> bool {
+        std::env::var_os("MMH3_VAE_SYNC").is_some()
+    }
+
+    pub fn reset() {
+        for c in [&GATHER, &TILES, &BLEND, &COPY, &WALL, &CALLS] {
+            c.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn measure<T, F: FnOnce() -> T>(device: &Device, counter: &AtomicU64, f: F) -> T {
+        if !enabled() {
+            return f();
+        }
+        if sync() {
+            device.sync();
+        }
+        let t = std::time::Instant::now();
+        let out = f();
+        counter.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        out
+    }
+
+    pub fn report() {
+        if !enabled() {
+            return;
+        }
+        let s = |c: &AtomicU64| c.load(Ordering::Relaxed) as f64 / 1e9;
+        eprintln!(
+            "VAE-PHASES wall={:.1}s gather={:.1}s tiles={:.1}s blend={:.1}s copy={:.1}s fills={}",
+            s(&WALL),
+            s(&GATHER),
+            s(&TILES),
+            s(&BLEND),
+            s(&COPY),
+            CALLS.load(Ordering::Relaxed),
+        );
+    }
+}
+
 /// What a decode is told when it asks for a chunk: the canvas another machine decoded, nothing
 /// when the chunk was never handed out and this machine is to decode it, or why a chunk that was
 /// handed out never came back. Only the middle answer is a reason to read the weights.
@@ -563,19 +623,21 @@ impl MetalVideoDecoder {
             }
 
             let out = output.as_ref().unwrap();
-            self.device.run(
-                "copy_rows",
-                &[&part.pixels.buffer, &out.pixels.buffer],
-                &[
-                    part.pixels.len() as u32,
-                    part.pixels.cols as u32,
-                    out.pixels.cols as u32,
-                    0,
-                    (part.start * plane) as u32,
-                ],
-                part.pixels.len(),
-                false,
-            )
+            conv_profile::measure(&self.device, &conv_profile::COPY, || {
+                self.device.run(
+                    "copy_rows",
+                    &[&part.pixels.buffer, &out.pixels.buffer],
+                    &[
+                        part.pixels.len() as u32,
+                        part.pixels.cols as u32,
+                        out.pixels.cols as u32,
+                        0,
+                        (part.start * plane) as u32,
+                    ],
+                    part.pixels.len(),
+                    false,
+                )
+            })
         })?;
         Ok((
             output.ok_or_else(|| Error::new("decoder produced no frames".into()))?,
@@ -660,39 +722,51 @@ impl MetalVideoDecoder {
         let mut left_tile: Option<Array> = None;
 
         // A picture's tiles of a few hundred tokens each leave most of the matrix units idle, so
-        // they decode as many at a time as fill BATCH_TOKENS. A video's go one at a time.
+        // they decode as many at a time as fill BATCH_TOKENS. A video's go one at a time — unless
+        // MMH3_VAE_BATCH says otherwise: the products already span every tile's rows at once and
+        // attention is per-tile, so batching video tiles is pure GEMM utilisation (R11).
         let per_batch = if self.is_picture() {
             let tokens = cf * (th / 16) * (tw / 16) + self.registers + 1;
             (BATCH_TOKENS / tokens).max(1)
         } else {
-            1
+            std::env::var("MMH3_VAE_BATCH")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|n| *n > 0)
+                .unwrap_or(1)
         };
         let places: Vec<(usize, usize)> = (0..rows.starts.len())
             .flat_map(|row| (0..columns.starts.len()).map(move |column| (row, column)))
             .collect();
+        conv_profile::CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for batch in places.chunks(per_batch) {
-            let mut values =
-                Vec::with_capacity(cf * (th / 16) * (tw / 16) * batch.len() * channels);
-            for t in 0..cf {
-                for y in 0..th / 16 {
-                    for x in 0..tw / 16 {
-                        for &(row, column) in batch {
-                            for c in 0..channels {
-                                let index = ((c * latent_frames
-                                    + (chunk * 5 + t).min(latent_frames - 1))
-                                    * lh
-                                    + rows.starts[row] / 16
-                                    + y)
-                                    * lw
-                                    + columns.starts[column] / 16
-                                    + x;
-                                values.push(latent.data[index] * std[c] + mean[c]);
+            let values = conv_profile::measure(device, &conv_profile::GATHER, || {
+                let mut values =
+                    Vec::with_capacity(cf * (th / 16) * (tw / 16) * batch.len() * channels);
+                for t in 0..cf {
+                    for y in 0..th / 16 {
+                        for x in 0..tw / 16 {
+                            for &(row, column) in batch {
+                                for c in 0..channels {
+                                    let index = ((c * latent_frames
+                                        + (chunk * 5 + t).min(latent_frames - 1))
+                                        * lh
+                                        + rows.starts[row] / 16
+                                        + y)
+                                        * lw
+                                        + columns.starts[column] / 16
+                                        + x;
+                                    values.push(latent.data[index] * std[c] + mean[c]);
+                                }
                             }
                         }
                     }
                 }
-            }
-            let decoded = self.tiles(&values, batch.len(), cf, th / 16, tw / 16)?;
+                values
+            });
+            let decoded = conv_profile::measure(device, &conv_profile::TILES, || {
+                self.tiles(&values, batch.len(), cf, th / 16, tw / 16)
+            })?;
 
             for (index, &(row, column)) in batch.iter().enumerate() {
                 let (top, left) = (rows.starts[row], columns.starts[column]);
@@ -725,25 +799,27 @@ impl MetalVideoDecoder {
                 let above = previous[column].as_ref().unwrap_or(&tile);
                 let beside = left_tile.as_ref().unwrap_or(&tile);
                 let n = 3 * canvas_frames * kept_h * kept_w;
-                device.run(
-                    "video_blend_tile",
-                    &[&tile.buffer, &above.buffer, &beside.buffer, &canvas.buffer],
-                    &[
-                        n as u32,
-                        width as u32,
-                        height as u32,
-                        th as u32,
-                        tw as u32,
-                        top as u32,
-                        left as u32,
-                        kept_h as u32,
-                        kept_w as u32,
-                        overlap_y as u32,
-                        overlap_x as u32,
-                    ],
-                    n,
-                    false,
-                )?;
+                conv_profile::measure(device, &conv_profile::BLEND, || {
+                    device.run(
+                        "video_blend_tile",
+                        &[&tile.buffer, &above.buffer, &beside.buffer, &canvas.buffer],
+                        &[
+                            n as u32,
+                            width as u32,
+                            height as u32,
+                            th as u32,
+                            tw as u32,
+                            top as u32,
+                            left as u32,
+                            kept_h as u32,
+                            kept_w as u32,
+                            overlap_y as u32,
+                            overlap_x as u32,
+                        ],
+                        n,
+                        false,
+                    )
+                })?;
                 previous[column] = Some(tile.clone());
                 left_tile = Some(tile);
             }
@@ -782,6 +858,8 @@ impl MetalVideoDecoder {
         remote: &mut dyn FnMut(usize) -> RemoteCanvas,
         emit: &mut impl FnMut(&MetalVideoFrames) -> Result<()>,
     ) -> Result<Option<Tensor>> {
+        conv_profile::reset();
+        let wall_start = std::time::Instant::now();
         let geometry = self.geometry(latent)?;
         let (height, width, plane) = (geometry.height, geometry.width, geometry.plane);
         let (chunks, canvas_frames) = (geometry.chunks, geometry.canvas_frames);
@@ -861,6 +939,11 @@ impl MetalVideoDecoder {
             }
         }
 
+        conv_profile::WALL.fetch_add(
+            wall_start.elapsed().as_nanos() as u64,
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        conv_profile::report();
         Ok(first_tile)
     }
 }
