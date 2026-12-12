@@ -1,0 +1,27 @@
+serving models on 127.0.0.1:7833
+  slot 0, card 0 Apple GPU: 85.8 TOPS at a block's GEMM, 30.3 at its attention, 379.1 GB/s copying
+  text_encoder.h3.int8_convrot 7213a475b91b767d models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+  video_vae.h3.int8_convrot 8366e1fc48a1a3eb models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+  audio_vae.h3.fp32 e80aa8121052b8ff models/vae/minimax_h3_audio_vae_fp32.safetensors
+loaded models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.6 s
+encoded 58 tokens in 0.3 s
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 9.9 s
+worker session with 127.0.0.1:57081 ended: final_layer.video_out.weight in the patch does not match the checkpoint's
+loaded models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.2 s
+decoded chunk 0 in 4.0 s, 330 MiB back
+decoded chunk 1 in 3.6 s, 330 MiB back
+decoded chunk 2 in 3.6 s, 330 MiB back
+decoded chunk 3 in 3.6 s, 330 MiB back
+decoded chunk 4 in 3.6 s, 330 MiB back
+decoded chunk 5 in 3.6 s, 330 MiB back
+decoded chunk 6 in 3.6 s, 330 MiB back
+encoded 58 tokens in 2.7 s
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 2.1 s
+worker session with 127.0.0.1:57326 ended: final_layer.video_out.weight in the patch does not match the checkpoint's
+decoded chunk 0 in 3.7 s, 330 MiB back
+decoded chunk 1 in 3.6 s, 330 MiB back
+decoded chunk 2 in 3.6 s, 330 MiB back
+decoded chunk 3 in 3.6 s, 330 MiB back
+decoded chunk 4 in 3.6 s, 330 MiB back
+decoded chunk 5 in 3.6 s, 330 MiB back
+decoded chunk 6 in 3.6 s, 330 MiB back

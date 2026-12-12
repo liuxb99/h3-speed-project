@@ -1,0 +1,77 @@
+=== runW_warm2 start 2026-12-12 13:36:01 ===
+swap: vm.swapusage: total = 22528.00M  used = 21674.94M  free = 853.06M  (encrypted)
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": <- strata pre
+encoded 58 prompt tokens on a worker in 2.8 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:7833 takes every step, 37768 tokens split 1 ways
+warning: opening a shared run: a rank refused a session: final_layer.video_out.weight in the patch does not match the checkpoint's
+Metal DiT INT8-weight products: Int8, attention: Int8
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 13.1 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=28.15s
+  adaln_modulation              0.15s   0.5%  per-layer 2.9ms
+  pre_attn(norm+pack)           0.07s   0.3%  per-layer 1.4ms
+  attn.qkv_proj                 5.88s  20.9%  per-layer 117.6ms
+  attn.inputs(norm+rope)       10.65s  37.8%  per-layer 213.0ms
+  attn.core(sparse/dense)       0.02s   0.1%  per-layer 0.4ms
+  attn.out_proj                 0.44s   1.6%  per-layer 8.8ms
+  pre_mlp(res+norm+pack)        0.06s   0.2%  per-layer 1.2ms
+  mlp.fc1                       9.54s  33.9%  per-layer 190.7ms
+  mlp.fc2(gated)                0.18s   0.7%  per-layer 3.7ms
+  other                         1.15s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    29.62s 105.2%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     547 cdb / 2064 allocs / 987 reuses / peak 47.0 GB (device, cumulative)
+step 1/4 at sigma 1.0000 in 28.2 s, Sol-Attn routed 17.6%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=27.61s
+  adaln_modulation              0.19s   0.7%  per-layer 3.7ms
+  pre_attn(norm+pack)           0.04s   0.2%  per-layer 0.9ms
+  attn.qkv_proj                 5.33s  19.3%  per-layer 106.7ms
+  attn.inputs(norm+rope)       10.92s  39.6%  per-layer 218.4ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.13s   0.5%  per-layer 2.6ms
+  pre_mlp(res+norm+pack)        9.33s  33.8%  per-layer 186.7ms
+  mlp.fc1                       0.27s   1.0%  per-layer 5.4ms
+  mlp.fc2(gated)                0.22s   0.8%  per-layer 4.4ms
+  other                         1.17s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    33.70s 122.1%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     1059 cdb / 2802 allocs / 1990 reuses / peak 47.0 GB (device, cumulative)
+step 2/4 at sigma 0.9677 in 27.7 s, Sol-Attn routed 18.2%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=27.67s
+  adaln_modulation              0.18s   0.7%  per-layer 3.7ms
+  pre_attn(norm+pack)           0.04s   0.2%  per-layer 0.9ms
+  attn.qkv_proj                 5.31s  19.2%  per-layer 106.1ms
+  attn.inputs(norm+rope)       10.98s  39.7%  per-layer 219.6ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.13s   0.5%  per-layer 2.6ms
+  pre_mlp(res+norm+pack)        9.34s  33.8%  per-layer 186.8ms
+  mlp.fc1                       0.27s   1.0%  per-layer 5.4ms
+  mlp.fc2(gated)                0.23s   0.8%  per-layer 4.6ms
+  other                         1.18s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    33.39s 120.7%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     1571 cdb / 3535 allocs / 2998 reuses / peak 47.0 GB (device, cumulative)
+step 3/4 at sigma 0.9000 in 27.8 s, Sol-Attn routed 18.3%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=27.71s
+  adaln_modulation              0.18s   0.7%  per-layer 3.6ms
+  pre_attn(norm+pack)           0.04s   0.2%  per-layer 0.9ms
+  attn.qkv_proj                 5.31s  19.2%  per-layer 106.2ms
+  attn.inputs(norm+rope)       11.03s  39.8%  per-layer 220.5ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.13s   0.5%  per-layer 2.6ms
+  pre_mlp(res+norm+pack)        9.34s  33.7%  per-layer 186.8ms
+  mlp.fc1                       0.27s   1.0%  per-layer 5.5ms
+  mlp.fc2(gated)                0.22s   0.8%  per-layer 4.4ms
+  other                         1.18s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    33.63s 121.4%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     2083 cdb / 4268 allocs / 4006 reuses / peak 47.0 GB (device, cumulative)
+step 4/4 at sigma 0.6667 in 27.8 s, Sol-Attn routed 18.4%
+worker 127.0.0.1:7833 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 25.9 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r07/runW_warm2_prof.mp4 in 0.0 s
+EXIT=0 E2E_WALL_S=157
+swap: vm.swapusage: total = 22528.00M  used = 21626.94M  free = 901.06M  (encrypted)
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": <- strata post

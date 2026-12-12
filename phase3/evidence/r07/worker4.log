@@ -1,0 +1,36 @@
+serving models on 127.0.0.1:7833
+  slot 0, card 0 Apple GPU: 85.8 TOPS at a block's GEMM, 30.3 at its attention, 379.1 GB/s copying
+  text_encoder.h3.int8_convrot 7213a475b91b767d models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+  video_vae.h3.int8_convrot 8366e1fc48a1a3eb models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+  audio_vae.h3.fp32 e80aa8121052b8ff models/vae/minimax_h3_audio_vae_fp32.safetensors
+loaded models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.0 s
+encoded 58 tokens in 0.3 s
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 8.2 s
+added models/loras/anyflow2_4head_bank.safetensors to 4 layers at strength 1 in 0.0 s
+added models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors to 208 layers at strength 1 in 17.7 s
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+step 0 of rank 0 in 35.5 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 35.5 s
+step 1 of rank 0 in 28.9 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 28.9 s
+step 2 of rank 0 in 29.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 29.0 s
+step 3 of rank 0 in 29.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 29.0 s
+loaded models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.2 s
+decoded chunk 0 in 4.3 s, 330 MiB back
+decoded chunk 1 in 4.0 s, 330 MiB back
+decoded chunk 2 in 3.9 s, 330 MiB back
+decoded chunk 3 in 4.0 s, 330 MiB back
+decoded chunk 4 in 3.9 s, 330 MiB back
+decoded chunk 5 in 3.9 s, 330 MiB back
+decoded chunk 6 in 3.9 s, 330 MiB back
+encoded 58 tokens in 22.9 s
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+step 0 of rank 0 in 60.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 60.0 s
+step 1 of rank 0 in 31.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 31.0 s
+step 2 of rank 0 in 29.6 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 29.6 s
+step 3 of rank 0 in 29.4 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 29.4 s
+decoded chunk 0 in 8.8 s, 330 MiB back
+decoded chunk 1 in 4.0 s, 330 MiB back
+decoded chunk 2 in 4.0 s, 330 MiB back
+decoded chunk 3 in 3.9 s, 330 MiB back
+decoded chunk 4 in 3.9 s, 330 MiB back
+decoded chunk 5 in 3.9 s, 330 MiB back
+decoded chunk 6 in 3.9 s, 330 MiB back

@@ -1096,7 +1096,16 @@ impl MetalDit {
         let method = sparse
             .filter(|settings| layout.len() >= settings.min_tokens)
             .map(|settings| settings.method);
-        if method.is_some() && shard.is_some() {
+        // A single rank that carries every token and every head is the leader-local case: every key a
+        // routed query needs is local, so the step can take the same local path an unshared run does.
+        // Only a genuinely split share must attend densely through the exchange protocol.
+        let single_rank_complete = shard.as_ref().is_some_and(|context| {
+            let s = &context.shard;
+            s.ranks() == 1
+                && s.tokens.iter().map(|rows| rows.len()).sum::<usize>() == layout.len()
+                && s.heads.iter().map(|heads| heads.len()).sum::<usize>() == c.heads
+        });
+        if method.is_some() && shard.is_some() && !single_rank_complete {
             return Err(Error::new(
                 "a share of a step on Metal attends densely".into(),
             ));
@@ -1277,8 +1286,9 @@ impl MetalDit {
             .transpose()?;
         let mut blocks = Vec::new();
         // One pass takes the residual's update, the norm and the packing of the next product's
-        // input, for INT8 projections after RMS norms of rows that fit in registers.
-        let fused = shard.is_none()
+        // input, for INT8 projections after RMS norms of rows that fit in registers. A single-rank
+        // complete share carries every row, so it takes this same local path.
+        let fused = (shard.is_none() || single_rank_complete)
             && PackedRows::fit(width, w.linear_precision)
             && (0..c.layers).all(|layer| {
                 let p = format!("blocks.{layer}");

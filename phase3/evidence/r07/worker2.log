@@ -1,0 +1,287 @@
+usage:
+  mmh3 image (--prompt TEXT | --prompt-file FILE) --out <image.png> [OPTIONS...], listed by mmh3 image --help
+  mmh3 server [--listen ADDR] [--jobs DIR] [--format mp4|webm] [--idle-unload SECONDS] [--image-dit FILE] [--image-vae FILE] [--models DIR]
+              [--dit FILE] [--text-encoder FILE] [--video-vae FILE] [--audio-vae FILE] [--devices CARD,CARD...]
+              [--worker HOST[:PORT] [--worker-units UNITS]]... [--local-worker [--worker-units UNITS]]
+              [--token FILE] [--vram-budget GB] [--consistent] [--ffmpeg ARGS...]
+  mmh3 worker [--listen ADDR] [--models DIR] [--token FILE] [--devices CARD,CARD...] [--vram-budget GB]
+              [--idle-unload SECONDS]
+  mmh3 generate (--prompt TEXT | --prompt-file FILE | --context <text.safetensors>) --out <video.mp4|video.webm> [--models DIR]
+                [--width N] [--height N] [--frames N] [--first-frame FILE] [--last-frame FILE] [--reference FILE]...
+                [--reference-audio FILE]... [--reference-video FILE]...
+                [--schedule uniform|taomate|pih3|anyflow2] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N] [--shift-video X] [--shift-audio X]
+                [--dit FILE] [--video-vae FILE] [--audio-vae FILE] [--text-encoder FILE] [--latent-upscaler FILE]
+                [--patch FILE | --dwd FILE] [--lora FILE] [--lora-strength X] [--lora-mode adapter|merge] [--attention dense|sol|vsa] [--attention-precision bf16|int8-fp8] [--linear-precision int8|nvfp4] [--sparse-tau X] [--sparse-start X] [--vsa-sparsity X]
+                [--devices CARD,CARD...] [--worker HOST[:PORT] [--worker-units UNITS]]...
+                [--local-worker [--worker-units UNITS]] [--token FILE] [--consistent] [--vram-budget GB]
+                [--ffmpeg [FFMPEG_ARGUMENTS...]]
+
+Metal linear precision: int8 (MPP, default on macOS 26), fp16 (MPP), mps-fp16 (default before macOS 26), or fp32.
+Metal attention precision: fp16 (MPP, default on macOS 26) or fp32.
+
+Checkpoints default to their ComfyUI names inside a models directory laid out like ComfyUI's models folder and the
+Comfy-Org/MiniMax-H3 repository, given by --models or MMH3_MODELS:
+  diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+  text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+  vae/minimax_h3_video_vae_fp16.safetensors
+  vae/minimax_h3_audio_vae_fp32.safetensors
+--first-frame and --last-frame take PNG or JPEG pictures the video starts from and ends on. Without --width and
+--height the first picture sets the canvas's aspect ratio.
+--reference takes a PNG or JPEG picture the prompt refers to as <Picture 1>, <Picture 2> and so on, in the order
+of the options, and switches the default DiT to diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors.
+--reference-audio does the same with a sound the prompt refers to as <Audio 1>, <Audio 2> and so on, from a WAV,
+FLAC, MP3, AAC, ALAC, Ogg Vorbis, MP4 or Matroska file, resampled to the audio VAE's 32 kHz.
+--reference-video takes an H.264 MP4 the prompt refers to as <Video 1>, <Video 2> and so on. Its frames are decoded
+with NVDEC, and its soundtrack becomes the <Audio j> that precedes it.
+--dwd applies a converted pi-H3 adapter and runs its pixel refiner on one local CUDA or Metal device.
+Use --schedule pih3 and the step count of the adapter.
+MP4 uses NVENC on CUDA or VideoToolbox on Metal for H.264 video, with built-in AAC audio.
+WebM uses built-in VP9 + Opus.
+--ffmpeg overrides native output and consumes all remaining arguments.
+With no ffmpeg arguments it uses H.264 + AAC. Set --out to a .mp4 file.
+A one-frame trial encode checks the ffmpeg arguments before generation.
+Arguments normally go after the generated inputs and before the output path.
+For a full invocation, use whole-argument {video}, {audio}, and {out} placeholders. No shell is invoked.
+generate decodes with vae/minimax_h3_video_vae_int8_convrot.safetensors instead of the FP16 video VAE when the models
+directory has it.
+--devices CARD,CARD... computes on the GPUs of this machine it names, counted from 0, and on every card when it is
+left out. A run with no --worker computes here: on one card it takes every step itself, and on several it
+lends them through a worker in this process, a rank per card, where ranks in one process trade through their cards.
+--worker borrows another machine running `mmh3 worker`, repeat it for several, and every card of it takes a rank.
+A run that names one is the leader and nothing else: it reads no model at all, needs no GPU of its own, hands out
+the prompt, every step and every chunk of the decode, and puts what comes back together. --local-worker lends this
+machine's cards to such a run too, through a worker in this process. What no machine is asked for, the leader does
+itself.
+--worker-units names what the machine before it may be asked for, out of steps, prompt, video and audio,
+separated by commas. Without it a machine may be asked for anything it serves. Every step goes to the machines
+allowed steps, in the order given, which is the order their ranks are numbered in. Where none is allowed them,
+every step runs here.
+--consistent makes every cuBLASLt GEMM run one algorithm for all shapes of a layer, here and on every worker, so
+that the video does not depend on how the run is split, on which machine computes what, or on what was timed.
+--vram-budget GB holds a run to that much device memory, failing an allocation past it as a device that small
+would. A worker lets go of the model it has used least whenever an allocation finds no memory left.
+--idle-unload SECONDS lets a worker go of every model it holds after that long with nothing to do, so that a
+machine nobody is generating on is a machine with its memory back. Without it a worker holds what it loaded.
+server takes the options of generate about this machine and its workers, and each request the ones about what to
+generate as form fields. POST /v1/images takes a picture the same way, with the options of mmh3 image, and
+--image-dit and --image-vae are its --dit and --vae.
+A machine that cannot be reached, or that holds no checkpoint for what it was asked, is passed over. One that
+answered and then failed ends the run.
+usage:
+  mmh3 image (--prompt TEXT | --prompt-file FILE) --out <image.png> [OPTIONS...], listed by mmh3 image --help
+  mmh3 server [--listen ADDR] [--jobs DIR] [--format mp4|webm] [--idle-unload SECONDS] [--image-dit FILE] [--image-vae FILE] [--models DIR]
+              [--dit FILE] [--text-encoder FILE] [--video-vae FILE] [--audio-vae FILE] [--devices CARD,CARD...]
+              [--worker HOST[:PORT] [--worker-units UNITS]]... [--local-worker [--worker-units UNITS]]
+              [--token FILE] [--vram-budget GB] [--consistent] [--ffmpeg ARGS...]
+  mmh3 worker [--listen ADDR] [--models DIR] [--token FILE] [--devices CARD,CARD...] [--vram-budget GB]
+              [--idle-unload SECONDS]
+  mmh3 generate (--prompt TEXT | --prompt-file FILE | --context <text.safetensors>) --out <video.mp4|video.webm> [--models DIR]
+                [--width N] [--height N] [--frames N] [--first-frame FILE] [--last-frame FILE] [--reference FILE]...
+                [--reference-audio FILE]... [--reference-video FILE]...
+                [--schedule uniform|taomate|pih3|anyflow2] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N] [--shift-video X] [--shift-audio X]
+                [--dit FILE] [--video-vae FILE] [--audio-vae FILE] [--text-encoder FILE] [--latent-upscaler FILE]
+                [--patch FILE | --dwd FILE] [--lora FILE] [--lora-strength X] [--lora-mode adapter|merge] [--attention dense|sol|vsa] [--attention-precision bf16|int8-fp8] [--linear-precision int8|nvfp4] [--sparse-tau X] [--sparse-start X] [--vsa-sparsity X]
+                [--devices CARD,CARD...] [--worker HOST[:PORT] [--worker-units UNITS]]...
+                [--local-worker [--worker-units UNITS]] [--token FILE] [--consistent] [--vram-budget GB]
+                [--ffmpeg [FFMPEG_ARGUMENTS...]]
+
+Metal linear precision: int8 (MPP, default on macOS 26), fp16 (MPP), mps-fp16 (default before macOS 26), or fp32.
+Metal attention precision: fp16 (MPP, default on macOS 26) or fp32.
+
+Checkpoints default to their ComfyUI names inside a models directory laid out like ComfyUI's models folder and the
+Comfy-Org/MiniMax-H3 repository, given by --models or MMH3_MODELS:
+  diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors
+  text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+  vae/minimax_h3_video_vae_fp16.safetensors
+  vae/minimax_h3_audio_vae_fp32.safetensors
+--first-frame and --last-frame take PNG or JPEG pictures the video starts from and ends on. Without --width and
+--height the first picture sets the canvas's aspect ratio.
+--reference takes a PNG or JPEG picture the prompt refers to as <Picture 1>, <Picture 2> and so on, in the order
+of the options, and switches the default DiT to diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors.
+--reference-audio does the same with a sound the prompt refers to as <Audio 1>, <Audio 2> and so on, from a WAV,
+FLAC, MP3, AAC, ALAC, Ogg Vorbis, MP4 or Matroska file, resampled to the audio VAE's 32 kHz.
+--reference-video takes an H.264 MP4 the prompt refers to as <Video 1>, <Video 2> and so on. Its frames are decoded
+with NVDEC, and its soundtrack becomes the <Audio j> that precedes it.
+--dwd applies a converted pi-H3 adapter and runs its pixel refiner on one local CUDA or Metal device.
+Use --schedule pih3 and the step count of the adapter.
+MP4 uses NVENC on CUDA or VideoToolbox on Metal for H.264 video, with built-in AAC audio.
+WebM uses built-in VP9 + Opus.
+--ffmpeg overrides native output and consumes all remaining arguments.
+With no ffmpeg arguments it uses H.264 + AAC. Set --out to a .mp4 file.
+A one-frame trial encode checks the ffmpeg arguments before generation.
+Arguments normally go after the generated inputs and before the output path.
+For a full invocation, use whole-argument {video}, {audio}, and {out} placeholders. No shell is invoked.
+generate decodes with vae/minimax_h3_video_vae_int8_convrot.safetensors instead of the FP16 video VAE when the models
+directory has it.
+--devices CARD,CARD... computes on the GPUs of this machine it names, counted from 0, and on every card when it is
+left out. A run with no --worker computes here: on one card it takes every step itself, and on several it
+lends them through a worker in this process, a rank per card, where ranks in one process trade through their cards.
+--worker borrows another machine running `mmh3 worker`, repeat it for several, and every card of it takes a rank.
+A run that names one is the leader and nothing else: it reads no model at all, needs no GPU of its own, hands out
+the prompt, every step and every chunk of the decode, and puts what comes back together. --local-worker lends this
+machine's cards to such a run too, through a worker in this process. What no machine is asked for, the leader does
+itself.
+--worker-units names what the machine before it may be asked for, out of steps, prompt, video and audio,
+separated by commas. Without it a machine may be asked for anything it serves. Every step goes to the machines
+allowed steps, in the order given, which is the order their ranks are numbered in. Where none is allowed them,
+every step runs here.
+--consistent makes every cuBLASLt GEMM run one algorithm for all shapes of a layer, here and on every worker, so
+that the video does not depend on how the run is split, on which machine computes what, or on what was timed.
+--vram-budget GB holds a run to that much device memory, failing an allocation past it as a device that small
+would. A worker lets go of the model it has used least whenever an allocation finds no memory left.
+--idle-unload SECONDS lets a worker go of every model it holds after that long with nothing to do, so that a
+machine nobody is generating on is a machine with its memory back. Without it a worker holds what it loaded.
+server takes the options of generate about this machine and its workers, and each request the ones about what to
+generate as form fields. POST /v1/images takes a picture the same way, with the options of mmh3 image, and
+--image-dit and --image-vae are its --dit and --vae.
+A machine that cannot be reached, or that holds no checkpoint for what it was asked, is passed over. One that
+answered and then failed ends the run.
+serving models on 127.0.0.1:7833
+  slot 0, card 0 Apple GPU: 85.8 TOPS at a block's GEMM, 30.3 at its attention, 379.1 GB/s copying
+  text_encoder.h3.int8_convrot 7213a475b91b767d models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+  video_vae.h3.int8_convrot 8366e1fc48a1a3eb models/vae/minimax_h3_video_vae_int8_convrot.safetensors
+  audio_vae.h3.fp32 e80aa8121052b8ff models/vae/minimax_h3_audio_vae_fp32.safetensors
+loaded models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.4 s
+encoded 58 tokens in 0.3 s
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 7.4 s
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=91.70s
+  adaln_modulation              3.04s   3.3%  per-layer 60.9ms
+  pre_attn(norm+pack)           0.39s   0.4%  per-layer 7.7ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.1ms
+  mlp.fc1                       0.01s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        88.25s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    72.92s  79.5%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     1383 cdb / 1869 allocs / 1914 reuses / peak 66.5 GB (device, cumulative)
+step 0 of rank 0 in 91.9 s, gather 23.8 s, barrier 0.0 s, read 0.0 s, attend 63.1 s, everything else 5.0 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=86.49s
+  adaln_modulation              2.88s   3.3%  per-layer 57.5ms
+  pre_attn(norm+pack)           0.30s   0.4%  per-layer 6.1ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.1ms
+  mlp.fc1                       0.01s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        83.29s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    74.08s  85.7%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     2742 cdb / 3477 allocs / 2535 reuses / peak 67.2 GB (device, cumulative)
+step 1 of rank 0 in 86.7 s, gather 22.8 s, barrier 0.0 s, read 0.0 s, attend 59.2 s, everything else 4.7 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=87.57s
+  adaln_modulation              2.88s   3.3%  per-layer 57.6ms
+  pre_attn(norm+pack)           0.31s   0.4%  per-layer 6.3ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.1ms
+  mlp.fc1                       0.01s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        84.35s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    75.36s  86.1%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     4101 cdb / 5084 allocs / 3157 reuses / peak 67.2 GB (device, cumulative)
+step 2 of rank 0 in 87.7 s, gather 22.7 s, barrier 0.0 s, read 0.0 s, attend 60.5 s, everything else 4.5 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=87.62s
+  adaln_modulation              3.14s   3.6%  per-layer 62.8ms
+  pre_attn(norm+pack)           0.39s   0.4%  per-layer 7.8ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.2ms
+  mlp.fc1                       0.02s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        84.06s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    71.18s  81.2%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     5460 cdb / 6691 allocs / 3779 reuses / peak 67.2 GB (device, cumulative)
+step 3 of rank 0 in 87.8 s, gather 21.8 s, barrier 0.0 s, read 0.0 s, attend 61.1 s, everything else 4.9 s
+loaded models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.2 s
+decoded chunk 0 in 4.3 s, 330 MiB back
+decoded chunk 1 in 4.0 s, 330 MiB back
+decoded chunk 2 in 3.9 s, 330 MiB back
+decoded chunk 3 in 3.9 s, 330 MiB back
+decoded chunk 4 in 3.9 s, 330 MiB back
+decoded chunk 5 in 3.9 s, 330 MiB back
+decoded chunk 6 in 3.9 s, 330 MiB back
+encoded 58 tokens in 3.1 s
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=100.86s
+  adaln_modulation              3.89s   3.9%  per-layer 77.9ms
+  pre_attn(norm+pack)           0.53s   0.5%  per-layer 10.6ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.2ms
+  mlp.fc1                       0.02s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        96.42s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    69.38s  68.8%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     9843 cdb / 27844 allocs / 124120 reuses / peak 68.9 GB (device, cumulative)
+step 0 of rank 0 in 101.0 s, gather 25.3 s, barrier 0.0 s, read 0.0 s, attend 69.7 s, everything else 6.0 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=87.28s
+  adaln_modulation              3.23s   3.7%  per-layer 64.6ms
+  pre_attn(norm+pack)           0.40s   0.5%  per-layer 8.0ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.2ms
+  mlp.fc1                       0.02s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        83.63s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    69.33s  79.4%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     11202 cdb / 29452 allocs / 124741 reuses / peak 69.6 GB (device, cumulative)
+step 1 of rank 0 in 87.5 s, gather 21.2 s, barrier 0.0 s, read 0.0 s, attend 61.3 s, everything else 5.0 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=86.95s
+  adaln_modulation              3.10s   3.6%  per-layer 62.1ms
+  pre_attn(norm+pack)           0.39s   0.4%  per-layer 7.8ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.2ms
+  mlp.fc1                       0.01s   0.0%  per-layer 0.3ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        83.43s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    70.00s  80.5%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     12561 cdb / 31059 allocs / 125363 reuses / peak 69.6 GB (device, cumulative)
+step 2 of rank 0 in 87.1 s, gather 21.2 s, barrier 0.0 s, read 0.0 s, attend 61.1 s, everything else 4.8 s
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=83.83s
+  adaln_modulation              2.73s   3.3%  per-layer 54.5ms
+  pre_attn(norm+pack)           0.25s   0.3%  per-layer 5.0ms
+  attn.qkv_proj                 0.00s   0.0%  per-layer 0.0ms
+  attn.inputs(norm+rope)        0.00s   0.0%  per-layer 0.0ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.00s   0.0%  per-layer 0.0ms
+  pre_mlp(res+norm+pack)        0.01s   0.0%  per-layer 0.1ms
+  mlp.fc1                       0.01s   0.0%  per-layer 0.2ms
+  mlp.fc2(gated)                0.00s   0.0%  per-layer 0.0ms
+  other                        80.84s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    72.46s  86.4%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     13920 cdb / 32666 allocs / 125985 reuses / peak 69.6 GB (device, cumulative)
+step 3 of rank 0 in 84.0 s, gather 21.7 s, barrier 0.0 s, read 0.0 s, attend 58.0 s, everything else 4.2 s
+decoded chunk 0 in 3.9 s, 330 MiB back
+decoded chunk 1 in 3.7 s, 330 MiB back
+decoded chunk 2 in 3.6 s, 330 MiB back
+decoded chunk 3 in 3.6 s, 330 MiB back
+decoded chunk 4 in 3.6 s, 330 MiB back
+decoded chunk 5 in 3.6 s, 330 MiB back
+decoded chunk 6 in 3.6 s, 330 MiB back
+encoded 58 tokens in 64.7 s
+added models/loras/anyflow2_4head_bank.safetensors to 4 layers at strength 1 in 0.0 s
+added models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors to 208 layers at strength 1 in 9.7 s
+worker session with 127.0.0.1:61443 ended: this build shares steps that attend densely, and this run asks for sparse attention
+decoded chunk 0 in 12.3 s, 330 MiB back
+decoded chunk 1 in 3.9 s, 330 MiB back
+decoded chunk 2 in 4.0 s, 330 MiB back
+decoded chunk 3 in 4.0 s, 330 MiB back
+decoded chunk 4 in 3.9 s, 330 MiB back
+decoded chunk 5 in 3.9 s, 330 MiB back
+decoded chunk 6 in 4.0 s, 330 MiB back

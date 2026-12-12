@@ -3587,6 +3587,7 @@ fn set_attention_precision(_dit: &mut Dit, precision: u8) -> Result<(), Box<dyn 
 fn accept_sparse_attention(
     _dit: &Dit,
     _sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
+    _ranks: usize,
 ) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
@@ -3595,8 +3596,12 @@ fn accept_sparse_attention(
 fn accept_sparse_attention(
     _dit: &Dit,
     sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
+    ranks: usize,
 ) -> Result<(), Box<dyn Error>> {
-    if sparse.is_some() {
+    // A single-rank share carries every token and every head, so every key a routed query needs
+    // is local and the step can attend sparsely like an unshared one. More than one rank would
+    // need routing decisions exchanged across machines, which this build does not do yet.
+    if sparse.is_some() && ranks > 1 {
         return Err(
             "this build shares steps that attend densely, and this run asks for sparse attention"
                 .into(),
@@ -3789,6 +3794,21 @@ fn session_dit<'a>(
         }
     };
     set_attention_precision(&mut dit, open.precision)?;
+    // The leader materializes AnyFlow2's head bank before its patch applies (metal.rs), and the
+    // bank only matches a checkpoint whose single output head is already tiled per step. The
+    // leader validates anyflow2 as exactly four steps at shift 12/3, so those values identify it
+    // here too. A schedule that shares them but carries no bank gets identical copies of one head,
+    // and a step with no sample grid of its own still selects a single head at weight 1 — the
+    // projection the untiled checkpoint would have given.
+    if open.steps == 4 && open.shift_video == 12.0 && open.shift_audio == 3.0 {
+        let schedule =
+            mmh3_core::dit::sampler::Schedule::anyflow2(open.shift_video, open.shift_audio);
+        let heads = open.steps as usize;
+        dit.set_head_sigmas(
+            schedule.video[..heads].to_vec(),
+            schedule.audio[..heads].to_vec(),
+        )?;
+    }
     // The leader's LoRAs and patches, in the order it added them, since they do not commute.
     for adapter in &open.adapters[applied..] {
         let path =
@@ -3872,7 +3892,6 @@ fn serve_shard(
     };
     let tokens = PackedLayout::for_inputs(&inputs).len();
     let sparse = sparse_attention(&open.sparse);
-    accept_sparse_attention(dit, sparse.as_ref())?;
     // The cuts the leader worked out, since it is the only rank that knows what every machine can
     // do. An empty table is an even share, which is what a leader that measured nothing sends.
     let shard = if open.shard.is_empty() {
@@ -3904,6 +3923,9 @@ fn serve_shard(
         }
         shard
     };
+    // Sparse attention is only shareable once the cuts are known: a single-rank share carries
+    // every token and head, which the step below can route locally.
+    accept_sparse_attention(dit, sparse.as_ref(), shard.ranks())?;
     let gated = dit.has_vsa_gates();
     // A rank's only socket when a session opens is the one the leader opened. The leader is not a
     // rank, so it is a channel of its own here, and the sockets to the other ranks come out of the

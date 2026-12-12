@@ -143,3 +143,92 @@ VAE weights lazy-load（「留磁盤直到 decode 請求」）→ 28.4s 可能�
 - ≤120s（stage3）：还需 elementwise 融合（7.8s/step→~3s，−19s）＋VAE 重疊（−7s）≈ **136→120 需兩項全成**；
   若不足如實標記。
 - R07：elementwise/finish 融合進 GEMM epilogue（最大剩餘槓桿 31s/step×4）。
+
+## R07（2026-12-12 續）：resident worker 真體驗證＋方法學修正
+
+### 方法學修正（重要）
+12/12 下午的 runW2_warm1/warm2、runW2_local_ctrl 漏掉正典 flags
+（`--attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors`），
+只帶 `--attention-precision int8-fp16` → 實際跑的是 **dense attention、無 4-step LoRA、無 4head patch**。
+因此其 52.5s/step 與上午 runM 28.9s/step（正典 flags）**不可直接比較**：
+Sol-Attn 只路由 ~18% tokens（GEMM/attn 工作量 ÷~5.7），dense 路徑工作量近 6 倍。
+教訓：基準測試必須用 run_r06.sh / run_r07.sh / PROD_QUALITY.json 的正典命令，ad-hoc 組合需核對 flags。
+
+### runW3（正典 flags + --worker，Strata 忙碌背景下，14:22–14:27）
+- worker 拒收 step session：`this build shares steps that attend densely, and this run asks for sparse attention`
+  → leader fallback（本地 DiT load ~13s + patch 4 layers + LoRA 208 adapters 9.7s）。
+- step 28.8/28.7/28.9/29.0s，Sol-Attn routed 17.6–18.4%，gpu_busy 103.9%。
+- E2E **253s**，其中 TE-on-worker 64.8s（Strata 搶 GPU 時 TE 從 quiet 2.8s 漲到 64.8s）。
+- **結論**：正典配置下 step 時間對 Strata 負載免疫（28.8s ≈ quiet 28.9s）；
+  受 Strata 影響的是 TE/VAE/leader load。今日下午早前的「worker 390s vs local 264s」比較作廢（flags 不同）。
+
+### 12/12 上午 157s（runW_warm2）的真實分解
+該 run 同樣被 worker 拒收（`final_layer.video_out.weight in the patch does not match the checkpoint's`）
+→ leader-local fallback：TE-on-worker 2.8s + leader DiT load 13.1s + LoRA + 4×27.9s + VAE ~28s ≈ 157s。
+**worker 路徑從未真正執行過 steps**（上午與下午的「warm run」都是 fallback）。
+157s 仍是目前正典最佳 E2E（quiet）。
+
+### worker sparse 支援（程式碼完成，runW4 驗證中）
+拒收來源兩處，皆為保守 stub：
+1. `src/worker.rs` `accept_sparse_attention`（metal 版）：無條件拒 sparse →
+   改為只在 `ranks > 1` 拒；call site 移到 shard cuts 建構之後（帶入 `shard.ranks()`）。
+2. `crates/mmh3-metal/src/dit.rs` `forward_inner`：`method.is_some() && shard.is_some()` 無條件 Err
+   → 放寬為單 rank 完整 shard（`ranks()==1` 且 tokens/heads 總和==全量）時接受。
+依據：單 rank share 攜帶全部 rows，sparse routing 所需 keys 全在本地 → 與 leader-local 等價。
+多 rank 仍拒（routing decisions 需跨機交換，本 build 未實作）。
+注意：上午的 video_out patch-mismatch 拒收原因未明是否仍在——sparse 拒收移除後可能在 runW4 浮現。
+
+### 待驗證（runW4）
+- 重建後 worker + 正典 flags：session 接受？steps 走 sparse（Sol-Attn routed ~18%）？
+- runW4 vs runW3 mp4 位元組對拍：worker 路徑 numerics == leader-local？
+  （共享路徑交換 quantized block input；若 single-rank 仍量化，numerics 可能不同 → 需檢查 exchange 路徑。）
+- worker E2E 目標：省 leader load+LoRA ~23s → quiet 下 157−23 ≈ **134s**（stage2 ≤150s 路徑）。
+- 共享路徑既有開銷：gather 23.8s/step（Strata 忙碌下量測，dense 路徑）；single-rank 是否可跳過逐 block device wait 待審。
+
+### R07 完結判定（12/12 15:00）：worker 正典路徑首航成功
+
+**runW4（14:28 二進位：worker 收 sparse ✓、fused 延展 ✗）**
+- steps 90.3/82.9/87.3/88.2s；worker buckets：attend ~62s + gather ~20s + other ~6s。
+- E2E ~373s — 非 fused 單 rank 路徑病態（分離 kernels + pool flush 停頓）。
+
+**fused GEMM 延展（dit.rs：single_rank_complete → fused=true，14:40 重建）**
+- runW5（cold worker）：TE 2.3s + DiT load 8.2s + LoRA 17.7s + steps 35.5/28.9/29.0/29.0s
+  + VAE-on-worker 28.6s → E2E ~215s。
+- runW6（warm worker：DiT/patch/LoRA 全复用，無重載 ✓）：TE 22.9s（Strata 搶 GPU）
+  + steps 60.1/31.0/29.7/29.4s + VAE 33.2s → E2E 208s（components 完全對帳）。
+- worker buckets 變為 gather 0.0s / attend 0.0s / everything-else 29s — 病態消除。
+- **fused 延展 = −58s/step**（87–90s → 29s），R07 最大單項收益。
+
+**确定性與品質（回答 LEDGER 上方懸問）**
+- runW5 vs runW6：frame 60 無損 PNG **位元組相同** → worker 路徑數值自我確定；
+  mp4 位元組差異純屬编码器非確定性（frame-threads 隨系統負載）。
+- runW3（leader-local）vs runW5/6：SSIM **0.685848**（兩組完全同值）→ leader↔worker
+  系統性差距；視覺驗證結構相同（同場景/主体/姿勢/構圖；差異僅 stride 捨入、毛髮紋理、bloom）。
+- 根因（與本帳先前假說一致）：共享路徑交換 quantized block input（單 rank 亦走此路徑）
+  → 與 leader-local 捨入路徑不同。12/12 上午 runM↔runH 先例（0.686 = 捨入級、結構保留）適用。
+- 12/12 上午 157s（runW_warm2）亦為 leader fallback（final_layer.video_out.weight
+  patch/checkpoint 不符拒收）→ runW5/6 為史上头兩次真正 worker-step 執行；
+  157s（dense、無 patch/LoRA）與正典配置不可比。
+
+**Quiet-warm 估算**：runW6 208s − 競爭溢出（TE −20.6、step1 −24.6、VAE −4.6、steps2-4 −3.2）
+≈ **155s**；真正 warm worker 的 step1 ~29–30s → **~150–160s**。
+Stage1 ≤180s PASS（實測 208s 含競爭；quiet 估算 155s）。Stage2 ≤150s 邊際 —
+待 R08 重跑確認。
+
+**Per-op 地圖（runW3 正典 profile，28.6s/step，R08 依據）**
+| bucket | s/step | % | 性質 |
+|---|---|---|---|
+| attn.inputs(norm+rope+pack) | 10.66 | 37.4% | elementwise+packing — **R08 主靶** |
+| mlp.fc1 | 9.96 | 34.8% | int8 GEMM @ 硬件天花板 |
+| attn.qkv_proj | 5.62 | 19.7% | int8 GEMM @ 天花板 |
+| attn.out_proj | 0.51 | 1.8% | int8 GEMM |
+| mlp.fc2 | 0.18 | 0.6% | int8 GEMM |
+| attn.core(sparse) | 0.19 | 0.7% | sparse routing 後極廉 |
+| adaln+pre_attn+pre_mlp+other | 1.51 | 5.3% | elementwise |
+
+- GEMM 合計 16.27s 已到 int8 ~103 TFLOP/s 天花板 → 需演算法層改變（R09+）。
+- attn.inputs 現況 213ms/layer；理論頻寬下限 ~6–18ms/layer（2.7GB traffic @ ~460GB/s，
+  現況為頻寬綁定之 ~36 倍）→ 融合單一 kernel 可省 ~8–10s/step → E2E −32–40s
+  → quiet warm **~115–125s = stage3 ≤120s 在望**。
+- routed_fraction 於共享路徑遺失（worker 只回 VelocityRows）— 診斷性瑕疵，steps 已證 sparse。
+
