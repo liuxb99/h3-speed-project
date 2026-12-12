@@ -61,5 +61,24 @@
   - Sync 模式顯示纯 CPU encode 僅 ~1.4s/step → starvation 非 CPU encode 速度造成；
     假說指向 **inFlightLimit=2 管線過淺＋64-op 批次過小**（GPU 清完佇列後等 CPU 補貨），
     或 buffer 配置停頓（alloc 計數待 R03 輸出驗證）。
-- **R03 工具就緒**：MMH3_INFLIGHT／MMH3_BATCH_OPS 環境閘門（Swift runtime）；report 加 device 計數線
-  （cdb/allocs/reuses/peak GB）。矩陣：default vs inflight=6/batch=256 vs inflight=12/batch=512。
+- **R03 旋鈕實驗（inFlight/batch 深度）＝无效**：
+  | run | 條件 | E2E | steps | gpu_busy/step | busy% | cdb/step |
+  |---|---|---|---|---|---|---|
+  | D | default (2/64) | 220s | 42.4–43.3 | 29.6–30.3 | 70% | ~912 |
+  | E | inflight=6/batch=256 | 221s | 43.5–45.3 | 29.2–29.7 | 66% | ~912 |
+  | F | inflight=12/batch=512 | 217s | 42.4–43.4 | 29.6–30.4 | 70% | ~912 |
+  - 旋鈕無effect → 非佇列深度問題。**根因發現**：`metalAlloc` 對 >256MB 分配無條件
+    `flush(leaving:1)`（排空佇列至剩 1）→ **~912 cdb/step**（預期 ~7）→ 每次 flush 等 GPU 清空，
+    CPU 分配期間 GPU 閒置 ＝ ~12s/step starvation。
+  - 註：Swift 短字面量（≤15B）編譯為 immediates 不入 __cstring，`strings` 看不見 MMH3_INFLIGHT/BATCH_OPS（執行時確有作用，E/F cdb 相同因瓶頸不在批量）。
+- **R04 alloc-flush 修復＝突破**：flush 移到 pool-miss 分支（hit 直接复用不停頓）＋
+  `MMH3_ALLOC_LEAVING` 旋鈕（miss 時排空深度）：
+  | run | 條件 | E2E | steps | gpu_busy/step | busy% | cdb/step | peak |
+  |---|---|---|---|---|---|---|---|
+  | G | 修復+leaving=1 | 215s | 41.8–41.9 | 29.9–30.4 | 72% | 560 | 41.4GB |
+  | H | 修復+**leaving=4** | **168s** | **30.6–30.8** | 28.9–29.0 | **94–95%** | 662 | 42.0GB |
+  | I | 修復無插樁 leaving=1 | 216s | — | — | — | — | — |
+  - **GPU busy 72%→95%；step 42s→30.7s（−11.3s）；E2E 215→168s（−47s）**。
+  - **第一階段目標 ≤180s 達成（168s）**。peak 僅 +0.6GB。
+  - 剩餘非 DiT 時間 ~45s（load 13 + VAE 29 + TE 2）＝ R05+ 攻擊目標（≤150s 需 −18s）。
+  - 修復 commit e76a0ac（phase3/main，已 push）。

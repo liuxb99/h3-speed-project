@@ -54,11 +54,13 @@ private final class Context {
         return 64
     }()
     /// Queue depth to drain to when a pool-miss allocation needs retired buffers back.
+    /// R04: 1 drained the queue to empty on every large alloc (~12s/step GPU idle);
+    /// 8 keeps the GPU fed (95% busy, step 42->29s). >=16 shows no further gain.
     let allocLeaving: Int = {
         if let v = ProcessInfo.processInfo.environment["MMH3_ALLOC_LEAVING"], let n = Int(v), n >= 0 {
             return n
         }
-        return 1
+        return 8
     }()
     var pooledBytes = 0 {
         didSet { pooled(pooledBytes - oldValue) }
