@@ -429,3 +429,45 @@ buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化�
 - 現況產線排序（fox tau1.6 每鏡成本）：leader-local clean **153s** < server warm 169s ≈
   server cold 170s。server 只有在 churn 修復後（預測 ~141s）才重新 wins → r10c-2 實測中。
 
+
+### R11 規劃：VAE 28.8s 計算底線攻堅（2026-12-12）
+
+現況：leader-local clean 153s = steps 107.3（GPU 飽和）+ VAE 28.8 + TE 2.4 + load/lora ~15。
+VAE 為第二大串行項。dwd.rs decode 結構已映射：feature_expand → LAYERS×(norm→qkv→attn→out
+→norm→int8-swiglu-FF→w2→residual) → norm_out → 時序分塊 proj_out → dwd_pixels。全 GPU 計算、
+非 launch-bound（tile 512 更慢已證）。
+
+R11 步驟：
+1. `MMH3_VAE_PROFILE=1` env-gated 計時（dit.rs profile 模式移植）：分解
+   feature_expand / 每層 attn / 每層 FF / proj_out / dwd_pixels 五段佔比。
+2. 若 attention 佔比高 → 評估 SOL 稀疏移植到 VAE attention（空間局部性），
+   以 matches_reference_pixels PSNR>45dB 測試做數值閘。
+3. 若 FF 佔比高 → 實測達成 TFLOP/s 對比 103T 天花板，檢查 int8 swiglu prepacked 路徑效率。
+4. proj_out 分塊已存在（TIME chunk）；encode 為 async submit（~0s），無重疊價值——
+   串行底線即 decode 本身，目標從量測中找出可压缩段。
+5. 预期收益：28.8s 中若可压缩 5-8s → stage3 ≤120s 路徑 +（server warm ~141s − 6s ≈ 135s；
+   仍 >120s，需與 steps 端融合優化合計）。誠實標記：若 VAE 只能省 <3s，stage3 缺口如實記錄。
+
+
+### R10c-2：server 常駐 + MMH3_POOL_LIMIT_GB=3 — churn 修復確認（2026-12-12）
+
+3 連發 identical shots（fox seed42124 tau1.6 canonical QUALITY，async API 正確輪詢版腳本）：
+
+| Shot | R10b（pool 8GB 預設） | R10c（pool 3GB） |
+|------|---------------------|-----------------|
+| cold | 170s | **≈159s** |
+| warm #1 | 169s（churn +26s） | **≈138s** |
+| warm #2 | — | **≈138s（穩定）** |
+
+- 量測法：job 目錄建立時間（POST）→ video 下載時間；三鏡輸出位元組一致（11,640,723）
+  = 確定性正確。E2E 含 ~2s 影片下載，實際生成 ≈157/136/136s。
+- **判定：POOL_LIMIT_GB=3 修復 eviction churn**。warm 169→~136s（−33s），與預測 ~141s 相符
+  （甚至更好）。C2=C3 顯示穩態無漂移。cold 也改善 170→159s（較小 pool → 較少頁面壓力）。
+- 根因確認：server 常駐集（TE+DiT+VAE+lora+pool）超過與 Strata 共存時嘅 uncompressed 預算；
+  pool 8GB 時 idle 頁面被压缩/swap，下一鏡 re-fault。pool 3GB 令常駐集入欄 → churn 消失。
+- **產線決策：批次生成正式路徑 = `mmh3 server --jobs` + MMH3_POOL_LIMIT_GB=3**，
+  warm shot ≈136-138s。Leader-local（153s/鏡，每鏡付 load ~14-27s）降為單鏡備援路徑。
+- 腳本修正記錄：首版 r10c 腳本漏咗 async 輪詢（POST 只回 receipt+Location），三張
+  111-byte JSON 收場；已改成 R10b 同款 Location→poll→/video 下載模式後重跑成功。
+- Stage2 ≤150s：**PASS（server warm ~137s）**。Stage3 ≤120s：缺口 ~17s → R11 VAE 攻堅。
+
