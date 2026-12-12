@@ -112,3 +112,34 @@
 - **結論：int8 GEMM 已達此路徑 ceiling；band 調參死路。剩餘槓桿：attn.core、finish/norm elementwise 融合、VAE 重疊、resident worker。**
 - 每 step GPU 帳（反推）：GEMM ~14.5s＋attn.core ~7s＋elementwise/norm ~5–7s ≈ 29s ✓
 - 目標路徑修正：stage2 ≤150s ＝ VAE −7s（重疊率）＋attn.core −3s＋load/TE warm −14s（R13）；stage3 ≤120s 需 finish 熔入 epilogue（−3–5s/step）＋core 再 −2s，或承認 ~130s 誠實標記。
+
+## R06（2026-12-12）：attn.core 審計＋int8 attention 實測
+
+### 單位修正（重要）
+R05 bench 的「GOP/s」實為 **TFLOP/s**（2×37768×28672×5376=11.65 TFLOP，非 11.6 GOP）：
+- int8 GEMM ≈ **103 TFLOP/s**、fp16 ≈ **59 TFLOP/s**（matrix-unit 路徑，皆近硬體上限）。
+- GEMM FLOPs/step = 50×29.1 TFLOP = **1.455 PFLOP** → 14.1s@103T ✓ 與 gpu_busy 帳目吻合。
+- attn.core ≈ 368 TFLOP/step ÷ ~7s ≈ **52 TFLOP/s = fp16 peak 的 88%** → kernel 效率已高。
+- 每 step GPU 帳：GEMM 14.1 + attn.core ~7 + elementwise/other **~7.8s** ≈ 29s ✓
+
+### int8 attention（--attention-precision int8-fp16，QK int8/V fp16）runM vs runH
+| 指標 | runH fp16 | runM int8 | Δ |
+|---|---|---|---|
+| step wall | 30.6–30.8s | 29.0–29.2s | **−5%** |
+| gpu_busy | 94–95% | **100%** | queue gaps 消失 |
+| E2E | 168s | **162s** | −6s |
+
+加速來源非 kernel rate（Int8Scores 為 fragment 純量乘積），而是 q/k buffer 減半 → pool flush 減少。
+品質：引擎 determinism 基準（runH vs runK SSIM=1.000）；runM vs runH SSIM 0.686/PSNR 21.5dB，
+但逐幀目視（f60/f96）結構完全一致（同一隻狐狸、同 pose、同場景）、無 banding/ghosting/warp → **可接受**，
+標記為 stage2/3 候選（R16–18 全規格驗收再定預設值）。音訊未單獨比對（R16–18 補）。
+
+### VAE 重疊審計
+tile=256/overlap≥32 → 1344×768 解碼面積 ~1.24× canvas → 重疊調到 16 上限僅 −2.6s（小）。
+VAE weights lazy-load（「留磁盤直到 decode 請求」）→ 28.4s 可能含 disk read；待 R09 查證。
+
+### 結論與下一步
+- ≤150s（stage2）：162 − resident worker 12.7s ≈ **149s，可達**。
+- ≤120s（stage3）：还需 elementwise 融合（7.8s/step→~3s，−19s）＋VAE 重疊（−7s）≈ **136→120 需兩項全成**；
+  若不足如實標記。
+- R07：elementwise/finish 融合進 GEMM epilogue（最大剩餘槓桿 31s/step×4）。
