@@ -494,3 +494,46 @@ R11 步驟：
 - 6→12 僅再 −0.4s：GEMM 行數 7782→15564 趨飽和，**22.5s 大頭不在 GEMM 行數** →
   待 SYNC profile 分解 gather/tiles/blend/copy 找真瓶頸。
 - 預期收益：−3.4s（25.9→22.5）。Stage3 缺口 ~17s → server warm 138−3.4 ≈ 135s，仍缺口 ~15s。
+### R11c VAE 相位拆解（SYNC profile，正式路徑修好後）
+
+量測漏斗移到正確產線路徑：正式 decode 走 `decode_stream_with` → `decode_chunks`（streaming 進編碼器），
+`decode_inner` 是 chunked-to-RAM 路徑，不在產線——這就是前兩次 VAE-PHASES 沒出現的根因（加上 conv_profile
+模块 `Device` import 缺失導致 build 失敗、舊binary被沿用）。修好後 p6 實測：
+
+    VAE-PHASES wall=23.3s gather=0.1s tiles=22.4s blend=0.2s copy=0.0s fills=7
+
+- **tiles()（GPU transformer 本體）= 96%**：x_embedder → N 層 joint spatial attention + int8 fused FF → unpatchify。
+  attention 為 tiles 維併入 head 維的 joint attention（[tokens, tiles*heads]），FF 走 PackedRows int8 融合路徑。
+- gather/blend/copy 合計 0.3s — CPU 側沒有可squeeze的骨頭。
+- 批次掃描：p1=25.9s / b6=22.9s / **b12=22.5s（最佳）** / b18=23.0s（全batch反而回吐，attention 效率下降）。
+- 判定：VAE 剩余杠杆有限（tiles GPU-bound，b12 已收 −3.4s）；VAE 優化到此收斂。
+- 下一步（R12）：DiT int8-QK attention（`--attention-precision int8-fp16`，R06 bench −5%/step 未進產線，
+  預設是 Fp16）。4 steps × ~26.5s × 5% ≈ −5.3s，為 stage3 ≤120s 最大殘存槓桿。
+## R12 — DiT int8-QK Attention A/B：速度中性，不採納（2026-12-12）
+
+假說（R06 bench）：`--attention-precision int8-fp16`（DiT scores 用 int8 QK，每 token+head 一個 scale）可省 ~−5%/step。
+A/B 實測（canonical fox，seed 42124，tau=1.6，MMH3_VAE_BATCH=12）：
+
+| run | step1-4 | Σ steps | VAE | PSNR vs fp16 |
+|---|---|---|---|---|
+| fp16 (control) | 26.3/25.6/25.8/25.8 | 103.5s | 22.4s | — |
+| int8-fp16 (test) | 25.6/25.7/25.8/25.9 | 103.0s | 22.4s | 25.75dB |
+
+- Δ steps = **−0.5s（~−0.5%，雜訊等級）**，非 R06 預期的 −5%/step（−5.3s）。
+- 根因：R07 fused GEMM 之后 fc1+qkv（~60%）為 int8 GEMM 硬體天花板地板；attn.core 僅 ~25% 的 step，
+  int8 QK 只能省其中一小部分。R06 的 −5% 是 R07 前的量測（当时 attention 占比較高）。
+- 品質：PSNR 25.75dB — 有數值漂移但無速度收益 → **不進預設路徑**，flag 保留可用。
+- 判定：與 R10c-1 bucketed-pool 中性結論一致 — GPU 已飽和，剩餘槓桿不在 dispatch/attention 精度。
+
+### Stage 3（≤120s）誠實差距分析（R12 結論）
+
+Server warm 預測 = TE ~3s + 4×25.8s + VAE 22.4s + audio/write 0.4s ≈ **~129-132s**。
+- 已收：tau=1.6（−7.4s）、VAE tile batching（−3.4s，b12 預設化）、server 常駐+POOL_LIMIT_GB=3（churn 消除，169→138s）。
+- 已審死：bucketed pool（中性）、int8 QK attention（中性）、fp16 linear（ slower）、int4/fp8（無原生支援）、
+  V-int8（<5% core）、VAE tile=512（+18%）、audio/encode 重疊（<0.5s 目標不存在）。
+- ≤120s 缺口 ~10s：**無殘存單項槓桿**；需 step/模型級改變（超出 AnyFlow2-4step 規格），如實標記 UNMET，
+  最佳實績以 server warm 實測為準（R13 正式量測）。
+
+### 產線預設更新（R12）
+- `MMH3_VAE_BATCH` 預設 1 → **12**（實測最佳，PSNR=inf）。
+- Server 產線 env：`MMH3_POOL_LIMIT_GB=3`（與 Strata 共存必要，R10c-2 確認）。

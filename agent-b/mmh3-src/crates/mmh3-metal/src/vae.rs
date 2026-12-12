@@ -58,12 +58,14 @@ mod conv_profile {
         if !enabled() {
             return f();
         }
-        if sync() {
-            device.sync();
-        }
-        let t = std::time::Instant::now();
+        // Same semantics as dit::measure_synced: the drain is inside the measured time, so the
+        // phase is charged for its own GPU work instead of leaking it into a later phase.
+        let start = std::time::Instant::now();
         let out = f();
-        counter.fetch_add(t.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        if sync() {
+            let _ = device.synchronize();
+        }
+        counter.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         out
     }
 
@@ -733,7 +735,7 @@ impl MetalVideoDecoder {
                 .ok()
                 .and_then(|v| v.parse::<usize>().ok())
                 .filter(|n| *n > 0)
-                .unwrap_or(1)
+                .unwrap_or(12)
         };
         let places: Vec<(usize, usize)> = (0..rows.starts.len())
             .flat_map(|row| (0..columns.starts.len()).map(move |column| (row, column)))
