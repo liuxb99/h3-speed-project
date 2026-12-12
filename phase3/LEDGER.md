@@ -327,3 +327,18 @@ core 8.1s ∝ routed pairs → tau↑ 直接線性縮 core。runW9：tau=2.0（�
 全部到位）。剩餘研发資源轉注：(1) R10-12 融合開銷（inputs/RoPE shuffle、dispatch 合併、
 buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化；(3) R16-18 全規格
 整合實測 + tau 品質驗證；(4) R19-20 40 鏡壓力測試 + 產品化。
+
+**R10 啟動 — E2E 結構解剖（W10 log 實測）**：
+- Warm E2E 結構 = TE 3.1s + 4×steps + VAE decode 28.5s + audio 0.4s + write ~0.0s
+  （VideoToolbox 硬體編碼）→ **VAE/audio/MP4 重疊槓桿已死**（audio+encode 合計 <0.5s，
+  無可重疊對象；R06 −2.6s 上限修正為 −0.4s）。
+- tau1.6 warm 預測：3.1 + 4×27.0 + 28.5 + 0.4 ≈ **140s**（stage2 ≤150s PASS 邊際）。
+- tau2.0 warm 預測：3.1 + 4×24.0 + 28.5 + 0.4 ≈ **128s**（stage3 差 ~8s）。
+- 剩餘槓桿排序：(1) tau2.0 dance 場景品質閘（決定性，−12s）；(2) VAE 28.5s conv-compute
+  floor 探測（chunk streams 並行，occupancy-bound 時 −3-8s；int8 VAE + tile256 已最優）；
+  (3) inputs  persistente buffers（300 allocs/step→0，穩健性 ≤0.5s）；
+  (4) TE 3.1s prompt cache（批次產線同 prompt 重用時 −3s，選擇性）。
+- **Stage3 ≤120s 判定路徑**：tau2.0 入 default + VAE streams 有效 ≥3s → ~123-125s
+  borderline；否則如實標記 ~128s。90s 延伸需 step/模型層級改變，預計如實標記。
+- Dance 場景 prompt 已建（agent-b/logs/dance_prompt.txt，大幅動作+手部+臉部+鏡頭運動，
+  R16-18 品質閘用；tau1.3 vs tau2.0 同 seed 777 對拍）。
