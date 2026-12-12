@@ -1,0 +1,16 @@
+{
+  "name": "FAST",
+  "spec": "960x544x124f AnyFlow2 4-step full-audio MP4",
+  "frozen_at": "2026-12-12",
+  "frozen_from": "phase2-v1.0 (tag on mainline agent-a/h3speed @102dd6c)",
+  "engine": "~/AI/h3-speed-project-20261210/agent-b/mmh3-src/target/release/mmh3",
+  "models_dir": "models (mmh3-src local)",
+  "command": "./target/release/mmh3 generate --prompt-file PROMPT --seed 42124 --width 960 --height 544 --frames 124 --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors --models models --out OUT.mp4",
+  "performance_envelope_s": { "e2e_min": 108, "e2e_max": 116, "basis": "agent-c R12 T2 108s (anyflow2_r12_t2_124f); agent-d d2 10-shot mean 116s" },
+  "reference_evidence": [
+    "~/AI/h3-phase2/wt-c/agent-c/anyflow2_r12_t2_124f.{log,mp4}",
+    "~/AI/h3-phase2/wt-d/agent-d/phase2/RESULTS/d2.jsonl"
+  ],
+  "acceptance": "ffprobe h264 960x544 124f + AAC 32kHz stereo; determinism md5 cold==warm",
+  "protection": "Phase 3 R&D (branch phase3/main) must not modify this config or agent-* production trees without a new tag"
+}

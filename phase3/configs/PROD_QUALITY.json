@@ -1,0 +1,17 @@
+{
+  "name": "QUALITY",
+  "spec": "1344x768x124f AnyFlow2 4-step full-audio MP4",
+  "frozen_at": "2026-12-12",
+  "frozen_from": "phase2-v1.0 (tag on mainline agent-a/h3speed @102dd6c)",
+  "engine": "~/AI/h3-speed-project-20261210/agent-b/mmh3-src/target/release/mmh3",
+  "models_dir": "models (mmh3-src local)",
+  "command": "./target/release/mmh3 generate --prompt-file PROMPT --seed 42124 --width 1344 --height 768 --frames 124 --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors --models models --out OUT.mp4",
+  "performance_envelope_s": { "e2e_cold": 211, "e2e_warm": 225, "basis": "agent-c R12 T3 cold 211s / warm 225s (anyflow2_r12_t3_{cold,warm})" },
+  "reference_evidence": [
+    "~/AI/h3-phase2/wt-c/agent-c/anyflow2_r12_t3_cold.{log,mp4}",
+    "~/AI/h3-phase2/wt-c/agent-c/anyflow2_r12_t3_warm.{log,mp4}"
+  ],
+  "acceptance": "ffprobe h264 1344x768 124f + AAC 32kHz stereo; determinism md5 cold==warm",
+  "phase3_targets_s": { "stage1": 180, "stage2": 150, "stage3": 120, "stretch": 90 },
+  "protection": "Phase 3 R&D (branch phase3/main) must not modify this config or agent-* production trees without a new tag"
+}
