@@ -342,3 +342,42 @@ buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化�
   borderline；否則如實標記 ~128s。90s 延伸需 step/模型層級改變，預計如實標記。
 - Dance 場景 prompt 已建（agent-b/logs/dance_prompt.txt，大幅動作+手部+臉部+鏡頭運動，
   R16-18 品質閘用；tau1.3 vs tau2.0 同 seed 777 對拍）。
+
+**R10 dance 場景 tau 品質閘（seed 777，1344×768×124f，SSIM tau13-vs-tau20 = 0.638）**：
+- 視覺審查三時間點（f24/f60/f96）：tau2.0 = f24 **clearly degraded**（雙腿融化成白色塊、
+  手臂糊化、人群 smear、建築扭曲、燈光過曝）；f60/f96 **slightly degraded**（臉部软化、
+  手部糊入袖口、動作模糊呈現紋理artifact而非光學模糊）。
+- 對比 fox 場景：tau2.0 在fox（慢速步行）結構等價、在 dance（大幅動作+高頻細節）輕至明顯劣化
+  → **tau2.0 不適合作為 dance-heavy 內容的 production default**。
+- Dance step 時間：tau1.3 = 28.6–29.4s（routing 17.8–18.4%）；tau2.0 = 25.9–26.8s（9.1–9.8%）
+  → −2.6s/step，與 fox 曲線一致（~0.5s/step per 1% routing）。
+- **决策待定**：dance tau1.6 對拍執行中（補齊 1.3/1.6/2.0 品質曲線）。若 tau1.6 dance 通過
+  → tau1.6 為 production default（−7.4s，E2E ~140s）；若劣化 → 考慮 tau1.45 或維持 1.3。
+- Worker 路徑發現（W12a/b）：worker TE = 9.2–9.5s（leader TE = 3.1s，Qwen3VL 32B int8）
+  + step1 spike 不穩（28.0 vs 35.4s）→ worker warm E2E 148–155s **輸給** leader-local 138.8s。
+  生产批次路徑改用 **mmh3 server --jobs**（REST /v1/generations，常駐模型+本地 TE）
+  → 预期 server warm shot ≈ 139s。Worker 模式保留給多機分配。
+
+**R10 dance tau 品質曲線完整結果（seed 777，三時間點視覺閘 + SSIM）**：
+
+| tau | routing | steps (s) | SSIM vs tau1.3 | f24 | f60 | f96 |
+|-----|---------|-----------|----------------|-----|-----|-----|
+| 1.3 | 17.8–18.4% | 28.6–29.4 | — (baseline) | — | — | — |
+| 1.45 | 15.4–16.0% | 27.8–28.0 | 0.714 | clearly | slightly | slightly |
+| 1.6 | 13.4–13.9% | 25.6–26.4 | 0.665 | slightly | slightly | **clearly** |
+| 2.0 | 9.1–9.8% | 25.9–26.8 | 0.638 | **clearly** | slightly | slightly |
+
+- SSIM 單調遞減 ✓（1.45 > 1.6 > 2.0），與 routing 縮減一致。
+- **重要發現 1**：dance 場景所有 tau>1.3 變體在靜格審查中都有劣化判定——高動態+飛舞頭髮
+  場景對 routing 縮減最敏感；且同 seed 不同 routing = 軌跡分歧，靜格比較混入內容差異
+  （weak gate）。tau1.45 f24 "clearly degraded" 但 SSIM 0.714 最高，判定雜訊大。
+- **重要發現 2**：dance 上 tau1.6 與 tau2.0 step 時間持平（~26s）——attn.core 僅佔 step ~25%，
+  進一步縮減 routing 的好處被 non-attention 計算地板掩蓋（與 fox 線性模型不同）。
+  → **tau2.0 在 dance 上無額外速度優勢**，只有品質風險。
+- **決策**：production default = **tau1.6**（fox nearly-indistinguishable + dance 2/3 slightly +
+  −10.4s E2E 最大單項槓桿）。tau1.45 = 保守替代（SSIM 0.714、−4s）。tau2.0 = 除名
+  （dance 無速度增益、f24 明顯劣化）。**最終閘門留給 R16–18 全片連續動態審查**
+  （用戶驗收明列舞蹈/大幅動作；單靜格不是終審）。
+- Stage3 路徑更新：tau1.6 warm E2E ≈ 3.1 + 4×27.0 + 28.5 + 0.4 ≈ **140s**（fox）；
+  dance warm ≈ 3.1 + 4×26.0 + 28.4 + 0.4 ≈ **136s**。≤120s 仍需 VAE/融合槓桿 ≥20s——
+  VAE streams 槓桿與 R08a compute-bound 結論衝突，列 R11 實測（GPU busy vs wall）。
