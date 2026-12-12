@@ -1,0 +1,67 @@
+=== R01 profile run start 2026-12-12 11:12:02 ===
+vm.swapusage: total = 22528.00M  used = 21129.50M  free = 1398.50M  (encrypted)
+/dev/disk3s5   926Gi   834Gi    46Gi    95%    1.6M  481M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 3.8 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 19.6 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=46.27s
+  adaln_modulation              0.16s   0.3%  per-layer 3.2ms
+  pre_attn(norm+pack)           3.67s   7.9%  per-layer 73.3ms
+  attn.qkv_proj                 0.35s   0.7%  per-layer 6.9ms
+  attn.inputs(norm+rope)       12.12s  26.2%  per-layer 242.4ms
+  attn.core(sparse/dense)       0.01s   0.0%  per-layer 0.1ms
+  attn.out_proj                11.85s  25.6%  per-layer 237.0ms
+  pre_mlp(res+norm+pack)        2.17s   4.7%  per-layer 43.4ms
+  mlp.fc1                       1.73s   3.7%  per-layer 34.6ms
+  mlp.fc2(gated)               13.74s  29.7%  per-layer 274.8ms
+  other                         0.48s (stream setup/final projection/unaccounted)
+step 1/4 at sigma 1.0000 in 46.5 s, Sol-Attn routed 17.6%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=45.75s
+  adaln_modulation              0.16s   0.3%  per-layer 3.1ms
+  pre_attn(norm+pack)           3.69s   8.1%  per-layer 73.8ms
+  attn.qkv_proj                 0.31s   0.7%  per-layer 6.2ms
+  attn.inputs(norm+rope)       11.87s  25.9%  per-layer 237.3ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.1ms
+  attn.out_proj                12.09s  26.4%  per-layer 241.9ms
+  pre_mlp(res+norm+pack)        2.10s   4.6%  per-layer 41.9ms
+  mlp.fc1                       1.72s   3.8%  per-layer 34.5ms
+  mlp.fc2(gated)               13.37s  29.2%  per-layer 267.4ms
+  other                         0.44s (stream setup/final projection/unaccounted)
+step 2/4 at sigma 0.9677 in 45.9 s, Sol-Attn routed 18.2%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=45.34s
+  adaln_modulation              0.15s   0.3%  per-layer 3.1ms
+  pre_attn(norm+pack)           3.63s   8.0%  per-layer 72.6ms
+  attn.qkv_proj                 0.31s   0.7%  per-layer 6.2ms
+  attn.inputs(norm+rope)       11.86s  26.2%  per-layer 237.2ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.1ms
+  attn.out_proj                12.13s  26.7%  per-layer 242.5ms
+  pre_mlp(res+norm+pack)        2.06s   4.5%  per-layer 41.2ms
+  mlp.fc1                       1.69s   3.7%  per-layer 33.9ms
+  mlp.fc2(gated)               13.06s  28.8%  per-layer 261.2ms
+  other                         0.44s (stream setup/final projection/unaccounted)
+step 3/4 at sigma 0.9000 in 45.5 s, Sol-Attn routed 18.3%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=44.85s
+  adaln_modulation              0.15s   0.3%  per-layer 3.1ms
+  pre_attn(norm+pack)           3.63s   8.1%  per-layer 72.6ms
+  attn.qkv_proj                 0.30s   0.7%  per-layer 6.1ms
+  attn.inputs(norm+rope)       11.53s  25.7%  per-layer 230.6ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.1ms
+  attn.out_proj                12.19s  27.2%  per-layer 243.8ms
+  pre_mlp(res+norm+pack)        2.05s   4.6%  per-layer 40.9ms
+  mlp.fc1                       1.67s   3.7%  per-layer 33.4ms
+  mlp.fc2(gated)               12.88s  28.7%  per-layer 257.7ms
+  other                         0.44s (stream setup/final projection/unaccounted)
+step 4/4 at sigma 0.6667 in 45.0 s, Sol-Attn routed 18.4%
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 29.0 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r01/profile_1344x768x124f.mp4 in 0.0 s
+EXIT=0 E2E_WALL_S=238
+vm.swapusage: total = 22528.00M  used = 21129.50M  free = 1398.50M  (encrypted)
+/dev/disk3s5   926Gi   834Gi    46Gi    95%    1.6M  481M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+R01_DONE

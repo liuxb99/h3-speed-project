@@ -38,7 +38,28 @@ private final class Context {
     /// Committed batches not known to be done, oldest first, each with the buffers let go of while
     /// it or one before it could still read them, which are free once it completes.
     var inFlight: [(command: MTLCommandBuffer, retired: [MTLBuffer])] = []
-    let inFlightLimit = 2
+    /// Pipeline depth: how many committed-but-unfinished batches may coexist. Deeper hides CPU
+    /// encode time from the GPU (R02 found the GPU idle ~31% at depth 2); costs live buffers.
+    let inFlightLimit: Int = {
+        if let v = ProcessInfo.processInfo.environment["MMH3_INFLIGHT"], let n = Int(v), n >= 1 {
+            return n
+        }
+        return 2
+    }()
+    /// Ops per command buffer. Bigger batches mean fewer commits/stalls and smoother GPU feed.
+    let batchOps: Int = {
+        if let v = ProcessInfo.processInfo.environment["MMH3_BATCH_OPS"], let n = Int(v), n >= 8 {
+            return n
+        }
+        return 64
+    }()
+    /// Queue depth to drain to when a pool-miss allocation needs retired buffers back.
+    let allocLeaving: Int = {
+        if let v = ProcessInfo.processInfo.environment["MMH3_ALLOC_LEAVING"], let n = Int(v), n >= 0 {
+            return n
+        }
+        return 1
+    }()
     var pooledBytes = 0 {
         didSet { pooled(pooledBytes - oldValue) }
     }
@@ -173,7 +194,7 @@ private final class Context {
 
     func encoded() throws {
         operations += 1
-        if operations >= 64 {
+        if operations >= batchOps {
             try flush(leaving: inFlightLimit)
         }
     }
@@ -467,17 +488,7 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
 {
     autoreleasepool {
         locked(pointer) { ctx in
-            do {
-                if let error = ctx.executionError {
-                    throw error
-                }
-
-                // The batches before this one hand back the buffers let go of while they ran, so
-                // an allocation this large waits for them, but not for the batch being encoded.
-                if ctx.pending != nil, ctx.allocatedSinceSync + bytes > 256 * 1024 * 1024 {
-                    try ctx.flush(leaving: 1)
-                }
-            } catch {
+            if let error = ctx.executionError {
                 _ = fail(error)
                 return nil
             }
@@ -488,6 +499,19 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
                 ctx.pooledBytes -= bytes
                 ctx.reuses += 1
             } else {
+                // Only a pool MISS drains the queue: the batches before this one hand back
+                // the buffers let go of while they ran, which is what a fresh allocation
+                // needs. A pool HIT must not stall — R03 measured ~99% of large allocations
+                // were hits, and the unconditional flush(leaving:1) cost ~12s/step of GPU
+                // starvation (gpu_busy 30s vs 42s wall).
+                if ctx.pending != nil, ctx.allocatedSinceSync + bytes > 256 * 1024 * 1024 {
+                    do {
+                        try ctx.flush(leaving: ctx.allocLeaving)
+                    } catch {
+                        _ = fail(error)
+                        return nil
+                    }
+                }
                 // Pooled buffers count as free, so they go before an allocation takes the device
                 // past what one process should fill.
                 let share = Int(ctx.device.recommendedMaxWorkingSetSize)

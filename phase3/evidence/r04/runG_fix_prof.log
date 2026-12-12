@@ -1,0 +1,7 @@
+=== runG_fix_prof start 2026-12-12 12:28:15 ===
+swap: vm.swapusage: total = 22528.00M  used = 21097.50M  free = 1430.50M  (encrypted)
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": <- strata pre
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 3.0 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors

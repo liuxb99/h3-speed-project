@@ -48,6 +48,18 @@
 - **關鍵異常**：attn.core dispatch≈0 → Metal 非同步批次（64 ops/batch、inFlight≤2），GPU 等待被記在
   blocking 點（inputs/out_proj/fc2 合計 81.6%）→ 現行歸因失真，GPU-bound vs CPU/sync-bound 未定。
 - E2E 238s vs C 基線 211s（+27s）：環境變異＋可能插樁開銷；R02 以同 binary A/B（關 profiling）分離。
-- **R02 工具就緒**：(A) Swift runtime 累積 command-buffer GPU 忙碌時間（gpu_busy_ns 經 DeviceStats 导出，
-  report 印 GPU busy%）；(B) `MMH3_DIT_SYNC=1` 逐 op synchronize 誠實歸因模式（分析专用，較慢）。
-- 待辦：R02 跑 A+B 判定瓶頸歸屬 → 決定 R03+ 優化方向（GEMM kernel vs 排程/融合 vs VAE）。
+- **R02 結果（三重實測矩陣，2026-12-12，全 EXIT=0）**：
+  | run | 條件 | E2E | steps | gpu_busy/step | GPU busy% |
+  |---|---|---|---|---|---|
+  | C | 無插樁 | 233s | 54.3/44.7/44.2/44.3 | — | — |
+  | A | PROFILE | 226s | ~43.9 | 28.9–30.5s | 59.6–69.5% |
+  | B | PROFILE+SYNC | 234s | ~46 | 28.3–29.5s | 62.8–63.9% |
+  - **插樁開銷≈0**（C 233s ≈ A 226s）；238 vs 211 差異＝環境變異（步間 44s 一致）。
+  - **核心發現：GPU 忙碌僅 ~29–30s/step，wall ~44s/step → ~14–15s/step（31–37%）queue starvation**。
+    瓶頸非純 GPU-bound：GPU 有 ~1/3 時間閒置等指令。
+  - Sync 模式第一版缺陷：synchronize 在量測區外 → GPU 時間落入 other（已修正為區內量測）。
+  - Sync 模式顯示纯 CPU encode 僅 ~1.4s/step → starvation 非 CPU encode 速度造成；
+    假說指向 **inFlightLimit=2 管線過淺＋64-op 批次過小**（GPU 清完佇列後等 CPU 補貨），
+    或 buffer 配置停頓（alloc 計數待 R03 輸出驗證）。
+- **R03 工具就緒**：MMH3_INFLIGHT／MMH3_BATCH_OPS 環境閘門（Swift runtime）；report 加 device 計數線
+  （cdb/allocs/reuses/peak GB）。矩陣：default vs inflight=6/batch=256 vs inflight=12/batch=512。

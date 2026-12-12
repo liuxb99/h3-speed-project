@@ -64,10 +64,19 @@ mod profile {
         slot: &AtomicU64,
         body: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let value = measure(slot, body)?;
-        if sync_enabled() {
-            device.synchronize()?;
+        if !enabled() {
+            return body();
         }
+        if !sync_enabled() {
+            return measure(slot, body);
+        }
+        // Sync mode: include the GPU drain inside the measured op, so the per-op wall
+        // clock is the honest cost of that op (CPU encode + its GPU execution) instead
+        // of leaking the wait into the unaccounted bucket.
+        let start = Instant::now();
+        let value = body()?;
+        device.synchronize()?;
+        slot.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
         Ok(value)
     }
 
@@ -98,7 +107,12 @@ mod profile {
         }
     }
 
-    pub fn report(layers: usize, tokens: usize, gpu_busy_s: f64) {
+    pub fn report(
+        layers: usize,
+        tokens: usize,
+        gpu_busy_s: f64,
+        st: &crate::DeviceStats,
+    ) {
         let read = |slot: &AtomicU64| slot.load(Ordering::Relaxed) as f64 / 1e9;
         let total = read(&STEP_WALL);
         let parts = [
@@ -135,6 +149,14 @@ mod profile {
                 gpu_busy_s
             );
         }
+        eprintln!(
+            "  {:<26} {} cdb / {} allocs / {} reuses / peak {:.1} GB (device, cumulative)",
+            "device",
+            st.command_buffers,
+            st.buffer_allocations,
+            st.buffer_reuses,
+            st.peak_allocated_bytes as f64 / 1e9
+        );
     }
 
     #[allow(dead_code)]
@@ -1376,9 +1398,9 @@ impl MetalDit {
                 step_start.elapsed().as_nanos() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            let gpu_busy_s =
-                (self.device().stats().gpu_busy_ns.saturating_sub(gpu0)) as f64 / 1e9;
-            profile::report(c.layers, layout.len(), gpu_busy_s);
+            let st = self.device().stats();
+            let gpu_busy_s = (st.gpu_busy_ns.saturating_sub(gpu0)) as f64 / 1e9;
+            profile::report(c.layers, layout.len(), gpu_busy_s, &st);
             profile::reset();
         }
 
