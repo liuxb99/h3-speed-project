@@ -181,10 +181,19 @@ fn decode_video(
     // A run with workers hands every chunk out and only puts the canvases together, so it reads
     // the weights that made them only if one never arrives.
     let chunks_out = settings.workers_for(CAPABILITY_DECODE_VIDEO);
+    // R08: the VAE's spatial tiling is a knob. At the default 256 a 1344×768 canvas cuts into
+    // eighteen tiles per chunk, each a separate launch plus overlap-edge blending; larger tiles
+    // cut both. Validated by to_assemble/load (multiple of 16, above the overlap); anything out
+    // of range or malformed falls back to the default.
+    let tile_size = std::env::var("MMH3_VAE_TILE")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|&t| t.is_multiple_of(16) && (256..=2048).contains(&t))
+        .unwrap_or(DEFAULT_TILE_SIZE);
     #[allow(unused_mut)]
     let mut decoder = match chunks_out.is_empty() {
-        true => VideoDecoder::load(&file, "", DEFAULT_TILE_SIZE, DEFAULT_TILE_OVERLAP_MIN)?,
-        false => VideoDecoder::to_assemble(&file, "", DEFAULT_TILE_SIZE, DEFAULT_TILE_OVERLAP_MIN)?,
+        true => VideoDecoder::load(&file, "", tile_size, DEFAULT_TILE_OVERLAP_MIN)?,
+        false => VideoDecoder::to_assemble(&file, "", tile_size, DEFAULT_TILE_OVERLAP_MIN)?,
     };
     #[cfg(feature = "metal")]
     decoder.set_precision(

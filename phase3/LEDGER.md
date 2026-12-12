@@ -232,3 +232,49 @@ Stage1 ≤180s PASS（實測 208s 含競爭；quiet 估算 155s）。Stage2 ≤1
   → quiet warm **~115–125s = stage3 ≤120s 在望**。
 - routed_fraction 於共享路徑遺失（worker 只回 VelocityRows）— 診斷性瑕疵，steps 已證 sparse。
 
+
+---
+
+## R08（12/12）：SYNC 誠實歸因 — R07 估算修正 + 靶點重定
+
+**runW7_sync**（leader-local，SYNC+PROFILE，正典 flags，seed 42124）：
+- steps 41.1/41.5/43.6/44.4s（SYNC 牆時；gpu_busy ~67-68% → 序列化空隙 ~13.5s ≈ 22ms×~600 dispatches ✓ R05）
+- async  equivalents：steps ~28.8s、VAE 28.4s、audio 0.4s、TE 2.4s、cold load 19.7s
+- Per-op SYNC（step1，41.1s wall）：fc1 11.67 / qkv 9.92 / core 9.21 / fc2 3.56 /
+  out 2.22 / **inputs 2.15** / pre_mlp 1.42 / adaln 0.73 / pre_attn 0.26（s）
+- 扣序列化後真 GPU 佔比：**fc1 ~33% + qkv ~27% + core ~25% = 85%**；inputs 僅 ~1s
+
+**修正 R07 判斷**：runW3 async 的 inputs 10.66s 是 **CPU pool-stall**（queue 深度持住
+buffers → 配置等待），非 kernel 成本；SYNC 下 pool  hit 96%（3108/3238）→ inputs 縮到
+2.15s。async step 牆時 ≈ gpu_busy（103.9%）→ stall 被 GPU 飽和隱藏，不拖慢 step。
+「融合 inputs −32-40s」作廢；融合實際價值 ≤0.5s/step GPU + 消除 CPU stall（R19 穩健性）。
+
+**R08 新靶（依性價比）**：
+1. **VAE 28.4s（E2E 18%）**：tile 256→18 tiles/chunk（3×6 + overlap 混合）→
+   `MMH3_VAE_TILE` env knob（generate.rs，client 幾何經 key 傳給 worker）；512 測試中。
+   若 launch-bound → 大 tile + chunk 並行（7 chunks 順序 → 2-3 streams，VAE 期 GPU 全閒）
+   潛在 −10-15s。
+2. **core 8.1s 平台之謎**：int8 QK 僅 −1.5%（9.35→9.21，runL fp16 vs runW7）→
+   PV-fp16 或 gather-頻寬 dominates。kernel = SIMT（無 matrix units）。
+   候選：V-int8（品質閘）或更深 routing 稀疏化。−2-4s 潛在。
+3. **fc1+qkv 19.4s**：kernel 註解自證「reaches most of the rate the matrix units run
+   INT8 products at」→ 103 TFLOP/s ≈ 硬件天花板實錘。simdgroup probe 多餘（R08d 取消）。
+   剩餘槓桿僅演算法層（R09+：int4? sparsity?）。
+4. inputs RoPE shuffle 重寫：≤0.5s/step + 300 allocs/step 消除 → R10-R12 範圍內照做，
+   但降級為穩健性項目而非速度項目。
+
+**Quiet-warm 路徑 recalculated**：155s → VAE −10 → ~145s（stage2 PASS）→ core/inputs
+−3-4 → ~141s → chunk 並行 −5 → **~136s**。stage3 ≤120s 尚缺 ~16s — 需 routing 加深
+或 GEMM 演算法突破（R09 評估）。90s 延伸挑戰需 step 數/蒸馏層級改變，如實標記。
+
+**R08a VAE tile 探測**：`MMH3_VAE_TILE` knob 加入 generate.rs（client 幾何經 key 傳 worker；
+512 通過驗證、舊 worker 相容）。runW8_vae512（leader-local、正典 flags）：
+- steps 28.8/28.8/29.0s（乾淨，無竞争）；**VAE 33.4s vs baseline 28.4s = +18% 更慢**。
+- 結論：VAE conv kernel 對 256-tile 調優最佳；512 更大 tile → 較差效率 → **VAE 非
+  launch-bound，而是 conv-compute-bound** → chunk 並行價值有限、tile 縮小反向探測
+  （128?）邊際。VAE 28.4s 接近此 kernel 路徑地板。Knob 保留（default 256 不變）。
+
+**R08c tau 探測启动**：Sol-Attn `--sparse-tau`（default 1.3 → 18% routing）。
+core 8.1s ∝ routed pairs → tau↑ 直接線性縮 core。runW9：tau=2.0（激进探測），
+品質閘 = frame 對比 tau1.3 基線（runW7_sync/runW8 同 seed 同 flags）。
+若 tau2.0 路由 ~10% 且結構保留 → step −3-4s → E2E ~140s；否則退 tau1.6。
