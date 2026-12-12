@@ -1,0 +1,415 @@
+diff --git a/RESULTS/c.jsonl b/RESULTS/c.jsonl
+index af300a7..baf4306 100644
+--- a/RESULTS/c.jsonl
++++ b/RESULTS/c.jsonl
+@@ -1,2 +1,8 @@
+ {"ts": "2026-12-10T20:19:22+08:00", "agent": "c", "poc": "horizon_basis_coeffs_python_port", "engine": "cpu-python-port", "source": "tela@43a1af3 native/src/models/common/horizon_basis.cu", "tier": "PoC-1", "cases": {"anyflow2-ref2va": {"knots": [1.0, 0.968944, 0.90566, 0.705882, 0.0], "shift": "12/3", "basis_count": 128, "coeff_compute_ms_total": 0.3305, "partition_of_unity": true, "nonnegative": true}, "anyflow2-t2va": {"knots": [1.0, 0.967742, 0.9, 0.666667, 0.0], "shift": "12/3", "basis_count": 128, "partition_of_unity": true, "nonnegative": true}}, "verdict": "PASS", "notes": "tela AnyFlow2 coeffs (raw_time/segment_integral/coeffs) ported to pure Python; official 4-step knots validate partition-of-unity (sum=1.0 per step, all coeffs >=0); argmax tracks descending sigma (34->69->105->126); host-side coeff precompute ~0.08ms/step -> Metal port needs only basis-blend shader.", "strata_health": "ok-before-and-after (qwen4-35b-a3b-abliterated-ud-iq4_xs-mac served, zero changes)", "governor": "admit heavy(62GB)=DENY committed133>115; 40GB=QUEUE (swap 15.4/16)"}
+ {"ts": "2026-12-10T20:23:53+08:00", "agent": "c", "poc": "mmh3_metal_pdmd2step_sol_attention_smoke", "engine": "mmh3 (Rust/Metal)", "tier": "PoC-2", "cmd": "mmh3 generate --width 480 --height 256 --frames 33 --steps 2 --shift-video 12 --shift-audio 3 --attention sol --sparse-start 0 --lora pdmd_2step_rank128", "model": "minimax_h3_fl2va_pruned_int8_convrot (21GB int8) on Apple M5 Max", "timings_s": {"te_encode": 20.0, "dit_load": 13.2, "step1": 5.3, "step2": 1.3, "video_vae_decode": 1.7, "audio_decode": 1.6}, "lora_adapters": 208, "output": "agent-c/poc_mmh3_sol_pdmd.mp4 (1.09MB, 1.625s, ffprobe-verified)", "verdict": "PASS", "notes": "Sol attention flags (--attention sol --sparse-start 0) accepted and run completed EXIT=0 on Metal; 2-step PDMD baseline at 480x256: DiT steps 5.3s+1.3s. First 480x272 attempt rejected (h must be multiple of 32).", "strata_health": "ok-after (qwen4-35b-a3b-abliterated-ud-iq4_xs-mac served, zero changes)", "swap_after_gb": 24.5}
++{"ts": "2026-12-12T06:20:00+08:00", "agent": "c", "poc": "mmh3_metal_anyflow2_4step_integration_smoke", "engine": "mmh3 (Rust/Metal)", "tier": "R11", "cmd": "mmh3 generate --width 480 --height 256 --frames 33 --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors", "model": "minimax_h3_fl2va_pruned_int8_convrot (21GB int8) on Apple M5 Max", "timings_s": {"te_encode": 2.9, "dit_load": 9.7, "step_each": 1.0, "video_vae_decode": 0.9, "audio_decode": 0.2}, "lora_adapters": 208, "bank": "anyflow2_4head_bank.safetensors (4 layers/tensors, true per-step heads)", "output": "scratch/anyflow2_r11_smoke.mp4 (480x256 h264 39 frames 1.625s + AAC, ffprobe-verified)", "verdict": "PASS", "notes": "Fixed convert_anyflow2_mmh3.py: 1-D tensor reshape bug; qkv B fusion corrected to block-diagonal [21504,768] with alpha=fused rank 768 (scale 1.0); fc1 GEGLU half-swap per diffusers_lora.py. Converted file 7.8GB/208 adapters. Engine --schedule anyflow2 enforces steps=4 + shift 12/3 and injects head sigmas before patch."}
++{"ts": "2026-12-12T06:45:00+08:00", "agent": "c", "poc": "mmh3_metal_anyflow2_4step_960x544", "engine": "mmh3 (Rust/Metal)", "tier": "R11", "cmd": "mmh3 generate --width 960 --height 544 --frames 33 --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors", "timings_s": {"steps": ["4.8", "4.7", "4.6", "4.5"], "video_vae_decode": 4.9, "dit_load": 9.7}, "output": "scratch/anyflow2_r11_960x544.mp4 (h264 39 frames 1.625s + AAC, ffprobe-verified)", "verdict": "PASS"}
++{"ts": "2026-12-12T06:45:00+08:00", "agent": "c", "poc": "mmh3_metal_anyflow2_4step_1344x768", "engine": "mmh3 (Rust/Metal)", "tier": "R11", "cmd": "mmh3 generate --width 1344 --height 768 --frames 33 --steps 4 --schedule anyflow2 --attention sol --sparse-start 0 --patch anyflow2_4head_bank.safetensors --lora anyflow2_h3_t2va_33b_4step_mmh3.safetensors", "timings_s": {"steps": ["10.8", "10.7", "10.7", "10.7"], "video_vae_decode": 7.6, "dit_load": 9.7}, "output": "scratch/anyflow2_r11_1344x768.mp4 (h264 39 frames 1.625s + AAC, ffprobe-verified)", "verdict": "PASS"}
++{"ts": "2026-12-12T06:58:45+08:00", "agent": "c", "poc": "anyflow2_r12_t3_cold", "tag": "anyflow2-4step", "verdict": "PASS", "e2e_s": 211, "note": "1344x768x124f cold; 4 steps 41.8-42.5s; VAE 28.2s; load 11.9s; TE ~5s; h264 124f + AAC 32k stereo; FAIL vs 120s target"}
++{"ts": "2026-12-12T06:58:45+08:00", "agent": "c", "poc": "anyflow2_r12_t3_warm", "tag": "anyflow2-4step", "verdict": "PASS", "e2e_s": 225, "note": "1344x768x124f warm; 4 steps 44.5-45.2s; VAE 28.2s; cold==warm pixel-identical (raw md5 cf97881a); FAIL vs 120s target"}
++{"ts": "2026-12-12T06:58:45+08:00", "agent": "c", "poc": "anyflow2_r12_t2_124f", "tag": "anyflow2-4step", "verdict": "PASS", "e2e_s": 108, "note": "960x544x124f; 4 steps 13.0-15.2s; VAE 17.8s; h264 124f + AAC; PASS vs 120s target"}
+diff --git a/agent-b/mmh3-src/crates/mmh3-core/src/dit/config.rs b/agent-b/mmh3-src/crates/mmh3-core/src/dit/config.rs
+index 4d9df23..1a20781 100644
+--- a/agent-b/mmh3-src/crates/mmh3-core/src/dit/config.rs
++++ b/agent-b/mmh3-src/crates/mmh3-core/src/dit/config.rs
+@@ -15,6 +15,9 @@ pub struct DitConfig {
+     /// The sigma each video output head was distilled for, in step order, when the checkpoint has
+     /// one head per step. Empty for a single head.
+     pub step_sigmas: Vec<f32>,
++    /// The sigma each audio output head was distilled for, in step order, beside `step_sigmas`.
++    /// Empty for a single audio head, which is what every released checkpoint carries.
++    pub audio_step_sigmas: Vec<f32>,
+     /// Width of the time-embedding coordinates the AdaLN projections consume.
+     pub adaln_rank: usize,
+     /// Rows of the AdaLN curve table, covering t in [0, 1].
+@@ -51,6 +54,17 @@ impl DitConfig {
+     /// the step. Without a schedule, the head distilled for the nearest sigma, and 0 for a single
+     /// head.
+     pub fn step_heads(&self, schedule: &[f32], sigma: f32) -> Vec<(usize, f32)> {
++        self.step_heads_on(&self.step_sigmas, schedule, sigma)
++    }
++
++    /// `step_heads` over an arbitrary grid of distilled sigmas, so that each stream selects its
++    /// heads on the grid its own heads were distilled for.
++    pub fn step_heads_on(
++        &self,
++        points: &[f32],
++        schedule: &[f32],
++        sigma: f32,
++    ) -> Vec<(usize, f32)> {
+         let nearest = |points: &[f32], value: f32| {
+             points
+                 .iter()
+@@ -60,11 +74,11 @@ impl DitConfig {
+                 })
+                 .map_or(0, |(index, _)| index)
+         };
+-        let heads = self.step_sigmas.len();
++        let heads = points.len();
+         if heads < 2 || schedule.is_empty() {
+-            return vec![(nearest(&self.step_sigmas, sigma), 1.0)];
++            return vec![(nearest(points, sigma), 1.0)];
+         }
+-        let grid: Vec<f32> = self.step_sigmas.iter().copied().chain([0.0]).collect();
++        let grid: Vec<f32> = points.iter().copied().chain([0.0]).collect();
+         let next = schedule[(nearest(schedule, sigma) + 1).min(schedule.len() - 1)];
+         let start = nearest(&grid, sigma).min(heads - 1);
+         let stop = nearest(&grid, next).max(start + 1);
+@@ -157,6 +171,7 @@ impl DitConfig {
+             video_channels: video_features / PATCH_AREA,
+             audio_channels: shape_of("audio_patch_proj.weight").map_or(0, |shape| shape[1]),
+             step_sigmas: Vec::new(),
++            audio_step_sigmas: Vec::new(),
+             adaln_rank: table[1],
+             adaln_grid: table[0],
+             rope_frequencies: shape("rope.inv_freq")?[0],
+diff --git a/agent-b/mmh3-src/crates/mmh3-core/src/dit/sampler.rs b/agent-b/mmh3-src/crates/mmh3-core/src/dit/sampler.rs
+index 19c2a04..1eb9b83 100644
+--- a/agent-b/mmh3-src/crates/mmh3-core/src/dit/sampler.rs
++++ b/agent-b/mmh3-src/crates/mmh3-core/src/dit/sampler.rs
+@@ -73,6 +73,28 @@ impl Schedule {
+         })
+     }
+ 
++    /// AnyFlow2's four-step grid: starts at sigma one and shortens its final interval to half a
++    /// step (the AnyFlow2 t2va preset's `final_step_scale`), then shifts to video by
++    /// `shift_video` and to audio by `shift_audio`. The head bank is four steps deep, so this is
++    /// the only grid it serves.
++    pub fn anyflow2(shift_video: f32, shift_audio: f32) -> Self {
++        let stride = 1.0 / (4.0 - 1.0 + 0.5);
++        let base: Vec<f32> = (0..4)
++            .map(|index| 1.0 - index as f32 * stride)
++            .chain(std::iter::once(0.0))
++            .collect();
++        let shifted = |shift| {
++            base.iter()
++                .copied()
++                .map(|sigma| time_shift_sigma(sigma, 1.0, shift))
++                .collect()
++        };
++        Schedule {
++            video: shifted(shift_video),
++            audio: shifted(shift_audio),
++        }
++    }
++
+     pub fn steps(&self) -> usize {
+         self.video.len() - 1
+     }
+diff --git a/agent-b/mmh3-src/crates/mmh3-metal/src/dit.rs b/agent-b/mmh3-src/crates/mmh3-metal/src/dit.rs
+index cd759f3..177d44a 100644
+--- a/agent-b/mmh3-src/crates/mmh3-metal/src/dit.rs
++++ b/agent-b/mmh3-src/crates/mmh3-metal/src/dit.rs
+@@ -202,64 +202,75 @@ impl MetalDit {
+         })
+     }
+ 
+-    /// Splits a `final_layer.video_out` that stacks one head per sampling step into
+-    /// `final_layer.video_out.{head}`, the layer a step at that head's sigma projects through, in
+-    /// FP32. The stack is ComfyUI's PDD head bank: the first head whole and every later one as its
+-    /// offset from the first.
++    /// Splits a `final_layer.video_out` or `final_layer.audio_out` that stacks one head per
++    /// sampling step into `final_layer.{stem}.{head}`, the layer a step at that head's sigma
++    /// projects through, in FP32. The stack is a head bank: the first head whole and every later
++    /// one as its offset from the first.
+     fn split_output_heads(config: &DitConfig, weights: &mut Weights) -> Result<()> {
+-        let heads = config.step_sigmas.len();
+-        if heads < 2 {
+-            return Ok(());
+-        }
+-        for suffix in ["weight", "bias"] {
+-            let name = format!("final_layer.video_out.{suffix}");
+-            if !weights.contains(&name) {
++        for (stem, heads) in [
++            ("final_layer.video_out", config.step_sigmas.len()),
++            ("final_layer.audio_out", config.audio_step_sigmas.len()),
++        ] {
++            if heads < 2 {
+                 continue;
+             }
+-            let stacked = weights.host(&name)?;
+-            weights.remove(&name);
+-            let each = stacked.data.len() / heads;
+-            let mut shape = stacked.shape.clone();
+-            shape[0] /= heads;
+-            let first = &stacked.data[..each];
+-            for head in 0..heads {
+-                let rows = &stacked.data[head * each..(head + 1) * each];
+-                let values: Vec<f32> = match head {
+-                    0 => rows.to_vec(),
+-                    _ => rows
+-                        .iter()
+-                        .zip(first)
+-                        .map(|(offset, base)| base + offset)
+-                        .collect(),
+-                };
+-                weights.insert_f32(
+-                    &format!("final_layer.video_out.{head}.{suffix}"),
+-                    shape.clone(),
+-                    &values,
+-                )?;
++            for suffix in ["weight", "bias"] {
++                let name = format!("{stem}.{suffix}");
++                if !weights.contains(&name) {
++                    continue;
++                }
++                let stacked = weights.host(&name)?;
++                weights.remove(&name);
++                let each = stacked.data.len() / heads;
++                let mut shape = stacked.shape.clone();
++                shape[0] /= heads;
++                let first = &stacked.data[..each];
++                for head in 0..heads {
++                    let rows = &stacked.data[head * each..(head + 1) * each];
++                    let values: Vec<f32> = match head {
++                        0 => rows.to_vec(),
++                        _ => rows
++                            .iter()
++                            .zip(first)
++                            .map(|(offset, base)| base + offset)
++                            .collect(),
++                    };
++                    weights.insert_f32(&format!("{stem}.{head}.{suffix}"), shape.clone(), &values)?;
++                }
+             }
+         }
+         Ok(())
+     }
+ 
+-    /// Refuses a patch's `final_layer.video_out` that is not a whole bank of output heads when the
+-    /// DiT has one. The bank is split once it is read, so `replace` finds no tensor to compare.
++    /// Refuses a patch's output-head tensor that is not a whole bank of heads when the DiT has one
++    /// per step, on either stream. The bank is split once it is read, so `replace` finds no tensor
++    /// to compare.
+     fn check_output_heads(&self, name: &str, info: &TensorInfo) -> Result<()> {
+-        let heads = self.config.step_sigmas.len();
+-        let Some(suffix @ ("weight" | "bias")) = name.strip_prefix("final_layer.video_out.") else {
+-            return Ok(());
+-        };
+-        if heads < 2 {
+-            return Ok(());
+-        }
+-        let mut shape = self
+-            .weights
+-            .shape(&format!("final_layer.video_out.0.{suffix}"))?;
+-        shape[0] *= heads;
+-        if info.shape != shape {
+-            return Err(Error::new(format!(
+-                "{name} in the patch is not a bank of {heads} output heads"
+-            )));
++        for (stem, heads) in [
++            ("final_layer.video_out", self.config.step_sigmas.len()),
++            (
++                "final_layer.audio_out",
++                self.config.audio_step_sigmas.len(),
++            ),
++        ] {
++            let Some(suffix @ ("weight" | "bias")) = name.strip_prefix(&format!("{stem}.")) else {
++                continue;
++            };
++            if heads < 2 {
++                continue;
++            }
++            // A base checkpoint carries its heads unsplit until this patch stacks them, so fall
++            // back to the whole tensor's rows when there is no per-head tensor yet.
++            let mut shape = self
++                .weights
++                .shape(&format!("{stem}.0.{suffix}"))
++                .or_else(|_| self.weights.shape(&format!("{stem}.{suffix}")))?;
++            shape[0] *= heads;
++            if info.shape != shape {
++                return Err(Error::new(format!(
++                    "{name} in the patch is not a bank of {heads} output heads"
++                )));
++            }
+         }
+         Ok(())
+     }
+@@ -270,6 +281,45 @@ impl MetalDit {
+         self.sample_sigmas = sigmas.to_vec();
+     }
+ 
++    /// Tiles a checkpoint's single output head into one layer per step, for schedules that
++    /// distill one head per step without shipping a stacked bank. A patch may still replace
++    /// either the single head or a whole bank afterwards.
++    fn tile_output_heads(config: &DitConfig, weights: &mut Weights) -> Result<()> {
++        for (stem, heads) in [
++            ("final_layer.video_out", config.step_sigmas.len()),
++            ("final_layer.audio_out", config.audio_step_sigmas.len()),
++        ] {
++            if heads < 2 {
++                continue;
++            }
++            for suffix in ["weight", "bias"] {
++                let name = format!("{stem}.{suffix}");
++                if !weights.contains(&name) || weights.contains(&format!("{stem}.0.{suffix}")) {
++                    continue;
++                }
++                let single = weights.host(&name)?;
++                weights.remove(&name);
++                let shape = single.shape.clone();
++                for head in 0..heads {
++                    weights.insert_f32(
++                        &format!("{stem}.{head}.{suffix}"),
++                        shape.clone(),
++                        &single.data,
++                    )?;
++                }
++            }
++        }
++        Ok(())
++    }
++
++    /// Sets the sigmas the output heads of each stream were distilled for, so that a patch's head
++    /// bank splits into one layer per step and a step projects through the head of its sigma.
++    pub fn set_head_sigmas(&mut self, video: Vec<f32>, audio: Vec<f32>) -> Result<()> {
++        self.config.step_sigmas = video;
++        self.config.audio_step_sigmas = audio;
++        Self::tile_output_heads(&self.config, &mut self.weights)
++    }
++
+     /// The video output layers of a step at `sigma`, each with its weight.
+     fn video_outputs(&self, sigma: f32) -> Vec<(String, f32)> {
+         match self.config.step_sigmas.is_empty() {
+@@ -283,6 +333,20 @@ impl MetalDit {
+         }
+     }
+ 
++    /// The audio output layers of a step at `sigma`, each with its weight, selected on the audio
++    /// grid the audio heads were distilled for.
++    fn audio_outputs(&self, sigma: f32) -> Vec<(String, f32)> {
++        match self.config.audio_step_sigmas.is_empty() {
++            true => vec![("final_layer.audio_out".to_owned(), 1.0)],
++            false => self
++                .config
++                .step_heads_on(&self.config.audio_step_sigmas, &self.sample_sigmas, sigma)
++                .into_iter()
++                .map(|(head, weight)| (format!("final_layer.audio_out.{head}"), weight))
++                .collect(),
++        }
++    }
++
+     /// Takes Veda's predictor, which picks the tiles of `--attention veda`.
+     pub fn set_veda_predictor(&mut self, predictor: &VedaPredictor) -> Result<()> {
+         let c = &self.config;
+@@ -1232,7 +1296,19 @@ impl MetalDit {
+                     .collect();
+             }
+         }
+-        let audio = project(SegmentKind::Audio, "final_layer.audio_out")?;
++        let mut audio = Vec::new();
++        for (layer, weight) in self.audio_outputs(inputs.sigma) {
++            let projected = project(SegmentKind::Audio, &layer)?;
++            match audio.is_empty() {
++                true if weight == 1.0 => audio = projected,
++                true => audio = projected.iter().map(|value| weight * value).collect(),
++                false => {
++                    for (sum, value) in audio.iter_mut().zip(projected) {
++                        *sum += weight * value;
++                    }
++                }
++            }
++        }
+         // The rows of one rank cannot be unpatchified on their own, so a share answers with the
+         // parts as the projections left them and a leader puts them together.
+         //
+diff --git a/agent-b/mmh3-src/src/bin/mmh3-tools/main.rs b/agent-b/mmh3-src/src/bin/mmh3-tools/main.rs
+index f8f6518..829c535 100644
+--- a/agent-b/mmh3-src/src/bin/mmh3-tools/main.rs
++++ b/agent-b/mmh3-src/src/bin/mmh3-tools/main.rs
+@@ -39,7 +39,7 @@ const USAGE: &str = "usage:
+   mmh3-tools latent (--prompt TEXT | --prompt-file FILE | --context <text.safetensors>) --out <latents.safetensors>
+                     [--models DIR] [--width N] [--height N] [--frames N] [--first-frame FILE] [--last-frame FILE]
+                     [--reference FILE]... [--reference-audio FILE]... [--reference-video FILE]...
+-                    [--schedule uniform|taomate|pih3] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N]
++                    [--schedule uniform|taomate|pih3|anyflow2] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N]
+                     [--shift-video X] [--shift-audio X] [--dit FILE] [--text-encoder FILE] [--video-vae FILE]
+                     [--audio-vae FILE] [--latent-upscaler FILE] [--patch FILE] [--lora FILE]
+                     [--lora-strength X] [--lora-mode adapter|merge] [--attention dense|sol|vsa]
+diff --git a/agent-b/mmh3-src/src/bin/mmh3/main.rs b/agent-b/mmh3-src/src/bin/mmh3/main.rs
+index 0796542..b811560 100644
+--- a/agent-b/mmh3-src/src/bin/mmh3/main.rs
++++ b/agent-b/mmh3-src/src/bin/mmh3/main.rs
+@@ -12,7 +12,7 @@ const USAGE: &str = "usage:
+   mmh3 generate (--prompt TEXT | --prompt-file FILE | --context <text.safetensors>) --out <video.mp4|video.webm> [--models DIR]
+                 [--width N] [--height N] [--frames N] [--first-frame FILE] [--last-frame FILE] [--reference FILE]...
+                 [--reference-audio FILE]... [--reference-video FILE]...
+-                [--schedule uniform|taomate|pih3] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N] [--shift-video X] [--shift-audio X]
++                [--schedule uniform|taomate|pih3|anyflow2] [--steps N] [--sampler euler|renoise] [--draft-steps N] [--seed N] [--shift-video X] [--shift-audio X]
+                 [--dit FILE] [--video-vae FILE] [--audio-vae FILE] [--text-encoder FILE] [--latent-upscaler FILE]
+                 [--patch FILE | --dwd FILE] [--lora FILE] [--lora-strength X] [--lora-mode adapter|merge] [--attention dense|sol|vsa] [--attention-precision bf16|int8-fp8] [--linear-precision int8|nvfp4] [--sparse-tau X] [--sparse-start X] [--vsa-sparsity X]
+                 [--devices CARD,CARD...] [--worker HOST[:PORT] [--worker-units UNITS]]...
+diff --git a/agent-b/mmh3-src/src/generation.rs b/agent-b/mmh3-src/src/generation.rs
+index f11c4c8..6834425 100644
+--- a/agent-b/mmh3-src/src/generation.rs
++++ b/agent-b/mmh3-src/src/generation.rs
+@@ -431,9 +431,16 @@ impl Settings {
+                 Schedule::pi_h3(steps, shift_video, shift_audio)
+                     .ok_or("--schedule pih3 needs --steps 2 or 4")?
+             }
++            "anyflow2" => {
++                let steps = option_number(options, "steps", 4)?;
++                if steps != 4 {
++                    return Err("--schedule anyflow2 always runs 4 steps, leave out --steps".into());
++                }
++                Schedule::anyflow2(shift_video, shift_audio)
++            }
+             other => {
+                 return Err(
+-                    format!("--schedule must be uniform, taomate or pih3, not {other}").into(),
++                    format!("--schedule must be uniform, taomate, pih3 or anyflow2, not {other}").into(),
+                 );
+             }
+         };
+diff --git a/agent-b/mmh3-src/src/metal.rs b/agent-b/mmh3-src/src/metal.rs
+index 834308a..f68f742 100644
+--- a/agent-b/mmh3-src/src/metal.rs
++++ b/agent-b/mmh3-src/src/metal.rs
+@@ -1,8 +1,9 @@
+ //! Application-level selection and validation of the Metal backend.
+ use crate::{
+-    cli::option_float,
++    cli::{option_float, option_number},
+     models::{model_file, option_path},
+ };
++use mmh3_core::dit::sampler::Schedule;
+ use mmh3_core::dit::veda::{VEDA_PREDICTOR_FILE, VedaPredictor};
+ use mmh3_core::safetensors::SafeTensors;
+ use mmh3_metal::{AttentionPrecision, LinearPrecision, dit::MetalDit};
+@@ -120,6 +121,33 @@ pub fn load_dit(
+     let attention = attention_precision(options)?;
+     dit.set_attention_precision(attention)?;
+     println!("Metal DiT INT8-weight products: {precision:?}, attention: {attention:?}");
++    // AnyFlow2's head bank is materialized per step at the sigmas it was distilled on, so inject
++    // the grid before the patch's bank splits, which `add_lora` does on the config's sigmas.
++    if options.get("schedule").copied() == Some("anyflow2") {
++        let steps = option_number(options, "steps", 4)?;
++        if steps != 4 {
++            return Err(format!(
++                "--schedule anyflow2 runs 4 steps, not {steps}. Drop --steps or leave it at 4"
++            )
++            .into());
++        }
++        let shift_video = option_float(options, "shift-video", 12.0)?;
++        let shift_audio = option_float(options, "shift-audio", 3.0)?;
++        if shift_video != 12.0 || shift_audio != 3.0 {
++            return Err(format!(
++                "anyflow2's head bank is materialized at shift 12/3, not {shift_video}/{shift_audio}"
++            )
++            .into());
++        }
++        let schedule = Schedule::anyflow2(shift_video, shift_audio);
++        let video_sigmas = schedule.video[..steps].to_vec();
++        let audio_sigmas = schedule.audio[..steps].to_vec();
++        dit.set_head_sigmas(video_sigmas.clone(), audio_sigmas.clone())?;
++        println!(
++            "anyflow2: {} video heads at {:?}, {} audio heads at {:?}",
++            steps, video_sigmas, steps, audio_sigmas
++        );
++    }
+     // NOTE: a patch is a LoRA file whose other tensors replace or add checkpoint tensors, and it
+     // applies as adapters at full strength.
+     if let Some(patch) = model_file(options, "patch", &["patches", "loras"])? {

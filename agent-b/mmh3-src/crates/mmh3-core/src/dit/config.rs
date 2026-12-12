@@ -15,6 +15,9 @@ pub struct DitConfig {
     /// The sigma each video output head was distilled for, in step order, when the checkpoint has
     /// one head per step. Empty for a single head.
     pub step_sigmas: Vec<f32>,
+    /// The sigma each audio output head was distilled for, in step order, beside `step_sigmas`.
+    /// Empty for a single audio head, which is what every released checkpoint carries.
+    pub audio_step_sigmas: Vec<f32>,
     /// Width of the time-embedding coordinates the AdaLN projections consume.
     pub adaln_rank: usize,
     /// Rows of the AdaLN curve table, covering t in [0, 1].
@@ -51,6 +54,17 @@ impl DitConfig {
     /// the step. Without a schedule, the head distilled for the nearest sigma, and 0 for a single
     /// head.
     pub fn step_heads(&self, schedule: &[f32], sigma: f32) -> Vec<(usize, f32)> {
+        self.step_heads_on(&self.step_sigmas, schedule, sigma)
+    }
+
+    /// `step_heads` over an arbitrary grid of distilled sigmas, so that each stream selects its
+    /// heads on the grid its own heads were distilled for.
+    pub fn step_heads_on(
+        &self,
+        points: &[f32],
+        schedule: &[f32],
+        sigma: f32,
+    ) -> Vec<(usize, f32)> {
         let nearest = |points: &[f32], value: f32| {
             points
                 .iter()
@@ -60,11 +74,11 @@ impl DitConfig {
                 })
                 .map_or(0, |(index, _)| index)
         };
-        let heads = self.step_sigmas.len();
+        let heads = points.len();
         if heads < 2 || schedule.is_empty() {
-            return vec![(nearest(&self.step_sigmas, sigma), 1.0)];
+            return vec![(nearest(points, sigma), 1.0)];
         }
-        let grid: Vec<f32> = self.step_sigmas.iter().copied().chain([0.0]).collect();
+        let grid: Vec<f32> = points.iter().copied().chain([0.0]).collect();
         let next = schedule[(nearest(schedule, sigma) + 1).min(schedule.len() - 1)];
         let start = nearest(&grid, sigma).min(heads - 1);
         let stop = nearest(&grid, next).max(start + 1);
@@ -157,6 +171,7 @@ impl DitConfig {
             video_channels: video_features / PATCH_AREA,
             audio_channels: shape_of("audio_patch_proj.weight").map_or(0, |shape| shape[1]),
             step_sigmas: Vec::new(),
+            audio_step_sigmas: Vec::new(),
             adaln_rank: table[1],
             adaln_grid: table[0],
             rope_frequencies: shape("rope.inv_freq")?[0],

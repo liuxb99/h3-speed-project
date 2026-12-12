@@ -287,64 +287,75 @@ impl MetalDit {
         })
     }
 
-    /// Splits a `final_layer.video_out` that stacks one head per sampling step into
-    /// `final_layer.video_out.{head}`, the layer a step at that head's sigma projects through, in
-    /// FP32. The stack is ComfyUI's PDD head bank: the first head whole and every later one as its
-    /// offset from the first.
+    /// Splits a `final_layer.video_out` or `final_layer.audio_out` that stacks one head per
+    /// sampling step into `final_layer.{stem}.{head}`, the layer a step at that head's sigma
+    /// projects through, in FP32. The stack is a head bank: the first head whole and every later
+    /// one as its offset from the first.
     fn split_output_heads(config: &DitConfig, weights: &mut Weights) -> Result<()> {
-        let heads = config.step_sigmas.len();
-        if heads < 2 {
-            return Ok(());
-        }
-        for suffix in ["weight", "bias"] {
-            let name = format!("final_layer.video_out.{suffix}");
-            if !weights.contains(&name) {
+        for (stem, heads) in [
+            ("final_layer.video_out", config.step_sigmas.len()),
+            ("final_layer.audio_out", config.audio_step_sigmas.len()),
+        ] {
+            if heads < 2 {
                 continue;
             }
-            let stacked = weights.host(&name)?;
-            weights.remove(&name);
-            let each = stacked.data.len() / heads;
-            let mut shape = stacked.shape.clone();
-            shape[0] /= heads;
-            let first = &stacked.data[..each];
-            for head in 0..heads {
-                let rows = &stacked.data[head * each..(head + 1) * each];
-                let values: Vec<f32> = match head {
-                    0 => rows.to_vec(),
-                    _ => rows
-                        .iter()
-                        .zip(first)
-                        .map(|(offset, base)| base + offset)
-                        .collect(),
-                };
-                weights.insert_f32(
-                    &format!("final_layer.video_out.{head}.{suffix}"),
-                    shape.clone(),
-                    &values,
-                )?;
+            for suffix in ["weight", "bias"] {
+                let name = format!("{stem}.{suffix}");
+                if !weights.contains(&name) {
+                    continue;
+                }
+                let stacked = weights.host(&name)?;
+                weights.remove(&name);
+                let each = stacked.data.len() / heads;
+                let mut shape = stacked.shape.clone();
+                shape[0] /= heads;
+                let first = &stacked.data[..each];
+                for head in 0..heads {
+                    let rows = &stacked.data[head * each..(head + 1) * each];
+                    let values: Vec<f32> = match head {
+                        0 => rows.to_vec(),
+                        _ => rows
+                            .iter()
+                            .zip(first)
+                            .map(|(offset, base)| base + offset)
+                            .collect(),
+                    };
+                    weights.insert_f32(&format!("{stem}.{head}.{suffix}"), shape.clone(), &values)?;
+                }
             }
         }
         Ok(())
     }
 
-    /// Refuses a patch's `final_layer.video_out` that is not a whole bank of output heads when the
-    /// DiT has one. The bank is split once it is read, so `replace` finds no tensor to compare.
+    /// Refuses a patch's output-head tensor that is not a whole bank of heads when the DiT has one
+    /// per step, on either stream. The bank is split once it is read, so `replace` finds no tensor
+    /// to compare.
     fn check_output_heads(&self, name: &str, info: &TensorInfo) -> Result<()> {
-        let heads = self.config.step_sigmas.len();
-        let Some(suffix @ ("weight" | "bias")) = name.strip_prefix("final_layer.video_out.") else {
-            return Ok(());
-        };
-        if heads < 2 {
-            return Ok(());
-        }
-        let mut shape = self
-            .weights
-            .shape(&format!("final_layer.video_out.0.{suffix}"))?;
-        shape[0] *= heads;
-        if info.shape != shape {
-            return Err(Error::new(format!(
-                "{name} in the patch is not a bank of {heads} output heads"
-            )));
+        for (stem, heads) in [
+            ("final_layer.video_out", self.config.step_sigmas.len()),
+            (
+                "final_layer.audio_out",
+                self.config.audio_step_sigmas.len(),
+            ),
+        ] {
+            let Some(suffix @ ("weight" | "bias")) = name.strip_prefix(&format!("{stem}.")) else {
+                continue;
+            };
+            if heads < 2 {
+                continue;
+            }
+            // A base checkpoint carries its heads unsplit until this patch stacks them, so fall
+            // back to the whole tensor's rows when there is no per-head tensor yet.
+            let mut shape = self
+                .weights
+                .shape(&format!("{stem}.0.{suffix}"))
+                .or_else(|_| self.weights.shape(&format!("{stem}.{suffix}")))?;
+            shape[0] *= heads;
+            if info.shape != shape {
+                return Err(Error::new(format!(
+                    "{name} in the patch is not a bank of {heads} output heads"
+                )));
+            }
         }
         Ok(())
     }
@@ -353,6 +364,45 @@ impl MetalDit {
     /// the heads each step spans, as `DitConfig::step_heads` says.
     pub fn set_sample_sigmas(&mut self, sigmas: &[f32]) {
         self.sample_sigmas = sigmas.to_vec();
+    }
+
+    /// Tiles a checkpoint's single output head into one layer per step, for schedules that
+    /// distill one head per step without shipping a stacked bank. A patch may still replace
+    /// either the single head or a whole bank afterwards.
+    fn tile_output_heads(config: &DitConfig, weights: &mut Weights) -> Result<()> {
+        for (stem, heads) in [
+            ("final_layer.video_out", config.step_sigmas.len()),
+            ("final_layer.audio_out", config.audio_step_sigmas.len()),
+        ] {
+            if heads < 2 {
+                continue;
+            }
+            for suffix in ["weight", "bias"] {
+                let name = format!("{stem}.{suffix}");
+                if !weights.contains(&name) || weights.contains(&format!("{stem}.0.{suffix}")) {
+                    continue;
+                }
+                let single = weights.host(&name)?;
+                weights.remove(&name);
+                let shape = single.shape.clone();
+                for head in 0..heads {
+                    weights.insert_f32(
+                        &format!("{stem}.{head}.{suffix}"),
+                        shape.clone(),
+                        &single.data,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sets the sigmas the output heads of each stream were distilled for, so that a patch's head
+    /// bank splits into one layer per step and a step projects through the head of its sigma.
+    pub fn set_head_sigmas(&mut self, video: Vec<f32>, audio: Vec<f32>) -> Result<()> {
+        self.config.step_sigmas = video;
+        self.config.audio_step_sigmas = audio;
+        Self::tile_output_heads(&self.config, &mut self.weights)
     }
 
     /// The video output layers of a step at `sigma`, each with its weight.
@@ -364,6 +414,20 @@ impl MetalDit {
                 .step_heads(&self.sample_sigmas, sigma)
                 .into_iter()
                 .map(|(head, weight)| (format!("final_layer.video_out.{head}"), weight))
+                .collect(),
+        }
+    }
+
+    /// The audio output layers of a step at `sigma`, each with its weight, selected on the audio
+    /// grid the audio heads were distilled for.
+    fn audio_outputs(&self, sigma: f32) -> Vec<(String, f32)> {
+        match self.config.audio_step_sigmas.is_empty() {
+            true => vec![("final_layer.audio_out".to_owned(), 1.0)],
+            false => self
+                .config
+                .step_heads_on(&self.config.audio_step_sigmas, &self.sample_sigmas, sigma)
+                .into_iter()
+                .map(|(head, weight)| (format!("final_layer.audio_out.{head}"), weight))
                 .collect(),
         }
     }
@@ -1347,7 +1411,19 @@ impl MetalDit {
                     .collect();
             }
         }
-        let audio = project(SegmentKind::Audio, "final_layer.audio_out")?;
+        let mut audio = Vec::new();
+        for (layer, weight) in self.audio_outputs(inputs.sigma) {
+            let projected = project(SegmentKind::Audio, &layer)?;
+            match audio.is_empty() {
+                true if weight == 1.0 => audio = projected,
+                true => audio = projected.iter().map(|value| weight * value).collect(),
+                false => {
+                    for (sum, value) in audio.iter_mut().zip(projected) {
+                        *sum += weight * value;
+                    }
+                }
+            }
+        }
         // The rows of one rank cannot be unpatchified on their own, so a share answers with the
         // parts as the projections left them and a leader puts them together.
         //

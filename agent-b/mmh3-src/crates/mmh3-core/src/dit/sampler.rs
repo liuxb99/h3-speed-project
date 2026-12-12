@@ -73,6 +73,28 @@ impl Schedule {
         })
     }
 
+    /// AnyFlow2's four-step grid: starts at sigma one and shortens its final interval to half a
+    /// step (the AnyFlow2 t2va preset's `final_step_scale`), then shifts to video by
+    /// `shift_video` and to audio by `shift_audio`. The head bank is four steps deep, so this is
+    /// the only grid it serves.
+    pub fn anyflow2(shift_video: f32, shift_audio: f32) -> Self {
+        let stride = 1.0 / (4.0 - 1.0 + 0.5);
+        let base: Vec<f32> = (0..4)
+            .map(|index| 1.0 - index as f32 * stride)
+            .chain(std::iter::once(0.0))
+            .collect();
+        let shifted = |shift| {
+            base.iter()
+                .copied()
+                .map(|sigma| time_shift_sigma(sigma, 1.0, shift))
+                .collect()
+        };
+        Schedule {
+            video: shifted(shift_video),
+            audio: shifted(shift_audio),
+        }
+    }
+
     pub fn steps(&self) -> usize {
         self.video.len() - 1
     }
