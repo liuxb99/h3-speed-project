@@ -48,6 +48,7 @@ private final class Context {
     // on first touch, so the pool gains most when it holds all of them.
     let poolLimit: Int
     var submissions: UInt64 = 0
+    var gpuBusyNs: UInt64 = 0
     var allocations: UInt64 = 0
     var reuses: UInt64 = 0
     var peakBytes: UInt64 = 0
@@ -153,7 +154,7 @@ private final class Context {
         while inFlight.count > limit {
             let (command, freed) = inFlight.removeFirst()
             do {
-                try complete(command)
+                gpuBusyNs &+= try complete(command)
             } catch {
                 executionError = error
                 throw error
@@ -358,11 +359,21 @@ private func buffer(_ pointer: UnsafeMutableRawPointer) -> MTLBuffer {
     Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as! MTLBuffer
 }
 
-private func complete(_ command: MTLCommandBuffer) throws {
+private func complete(_ command: MTLCommandBuffer) throws -> UInt64 {
     command.waitUntilCompleted()
     guard command.status == .completed else {
         throw command.error ?? BridgeError.message("Metal command failed")
     }
+    // GPU-side busy time for this batch: the honest denominator for "is the GPU the
+    // bottleneck or is the CPU/sync the bottleneck". Zero when the platform does not
+    // record per-buffer timestamps (both timestamps read 0 then).
+    let start = command.gpuStartTime
+    let end = command.gpuEndTime
+    let dt = end - start
+    if dt > 0 {
+        return UInt64(dt * 1e9)
+    }
+    return 0
 }
 
 @_cdecl("mmh3_metal_error")
@@ -446,6 +457,7 @@ func metalStats(_ pointer: UnsafeMutableRawPointer, _ output: UnsafeMutablePoint
         output[1] = ctx.allocations
         output[2] = ctx.reuses
         output[3] = ctx.peakBytes
+        output[4] = ctx.gpuBusyNs
     }
 }
 

@@ -320,6 +320,10 @@ pub struct DeviceStats {
 
     /// Device allocation high-water mark observed when this context allocates buffers.
     pub peak_allocated_bytes: u64,
+
+    /// Cumulative GPU-side busy nanoseconds across completed command buffers
+    /// (GPUEndTime - GPUStartTime). Zero on platforms without buffer timestamps.
+    pub gpu_busy_ns: u64,
 }
 
 impl Device {
@@ -329,14 +333,15 @@ impl Device {
     }
 
     pub fn stats(&self) -> DeviceStats {
-        let mut values = [0; 4];
-        // SAFETY: the native function writes exactly four counters and retains no pointer.
+        let mut values = [0; 5];
+        // SAFETY: the native function writes exactly five counters and retains no pointer.
         unsafe { mmh3_metal_stats(self.0.0.as_ptr(), values.as_mut_ptr()) };
         DeviceStats {
             command_buffers: values[0],
             buffer_allocations: values[1],
             buffer_reuses: values[2],
             peak_allocated_bytes: values[3],
+            gpu_busy_ns: values[4],
         }
     }
 

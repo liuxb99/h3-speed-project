@@ -28,5 +28,26 @@
   adaln_modulation／pre_attn(norm+pack)／attn.qkv_proj／attn.inputs(norm+rope)／attn.core(sparse/dense)／
   attn.out_proj／pre_mlp／mlp.fc1／mlp.fc2／STEP_WALL，每步印一行帳本；close 時 zero 成本。
   編譯 `CARGO_TARGET_DIR=~/AI/h3-phase3/mm3-target`（不碰生產 build）✅；models symlink 主 checkout 權重。
-  Profile run 執行中：1344×768×124f seed 42124 anyflow2 sol（C T3 同款指令）→ evidence/r01/。
-- 待辦：以 h3_dit_bench（H3_PROFILE）實測 124f 每 step 內部組成（attention/QKV/MLP/projection/dispatch/sync），建立 per-step 帳本。
+- **基線恢復**：phase3/main 基點缺 phase2 後期 commits（anyflow2/sol/head-bank）；主 checkout dirty tree
+  ＝正式 production source，已套用＋提交（b263fe8），patch 存 evidence/r01/main_checkout_dirty.patch。
+- **Profile run #1 結果（EXIT=0，E2E 238s，cold，swap 高水位 21.1GB，Strata health 前後 ok）**：
+  四步逐 op 帳本（50 層、37768 tokens，步間變異 <3%）：
+  | op | 均值 | 佔比 |
+  |---|---|---|
+  | adaln_modulation | 0.16s | 0.3% |
+  | pre_attn(norm+pack) | 3.65s | 8.0% |
+  | attn.qkv_proj | 0.32s | 0.7% |
+  | attn.inputs(norm+rope) | 11.87s | 26.0% |
+  | attn.core(sparse/dense) | 0.00s | ~0% |
+  | attn.out_proj | 12.07s | 26.5% |
+  | pre_mlp(res+norm+pack) | 2.10s | 4.6% |
+  | mlp.fc1 | 1.70s | 3.7% |
+  | mlp.fc2(gated) | 13.26s | 29.1% |
+  | step wall | 45.0–46.5s | — |
+  VAE 29.0s（12.2%）、audio 0.4s、TE/encode 含於 E2E 差額。
+- **關鍵異常**：attn.core dispatch≈0 → Metal 非同步批次（64 ops/batch、inFlight≤2），GPU 等待被記在
+  blocking 點（inputs/out_proj/fc2 合計 81.6%）→ 現行歸因失真，GPU-bound vs CPU/sync-bound 未定。
+- E2E 238s vs C 基線 211s（+27s）：環境變異＋可能插樁開銷；R02 以同 binary A/B（關 profiling）分離。
+- **R02 工具就緒**：(A) Swift runtime 累積 command-buffer GPU 忙碌時間（gpu_busy_ns 經 DeviceStats 导出，
+  report 印 GPU busy%）；(B) `MMH3_DIT_SYNC=1` 逐 op synchronize 誠實歸因模式（分析专用，較慢）。
+- 待辦：R02 跑 A+B 判定瓶頸歸屬 → 決定 R03+ 優化方向（GEMM kernel vs 排程/融合 vs VAE）。

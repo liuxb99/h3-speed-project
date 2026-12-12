@@ -49,7 +49,26 @@ mod profile {
     pub static STEP_WALL: AtomicU64 = AtomicU64::new(0);
 
     pub fn enabled() -> bool {
-        std::env::var_os("MMH3_DIT_PROFILE").is_some()
+        sync_enabled() || std::env::var_os("MMH3_DIT_PROFILE").is_some()
+    }
+
+    /// `MMH3_DIT_SYNC=1` serialises every measured op with a full device sync, so the
+    /// per-op wall clock becomes an honest attribution instead of "wherever the async
+    /// Metal queue happened to block". Runs get slower; this mode is for analysis only.
+    pub fn sync_enabled() -> bool {
+        std::env::var_os("MMH3_DIT_SYNC").is_some()
+    }
+
+    pub fn measure_synced<T>(
+        device: &crate::Device,
+        slot: &AtomicU64,
+        body: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let value = measure(slot, body)?;
+        if sync_enabled() {
+            device.synchronize()?;
+        }
+        Ok(value)
     }
 
     pub fn measure<T>(slot: &AtomicU64, body: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -79,7 +98,7 @@ mod profile {
         }
     }
 
-    pub fn report(layers: usize, tokens: usize) {
+    pub fn report(layers: usize, tokens: usize, gpu_busy_s: f64) {
         let read = |slot: &AtomicU64| slot.load(Ordering::Relaxed) as f64 / 1e9;
         let total = read(&STEP_WALL);
         let parts = [
@@ -108,6 +127,14 @@ mod profile {
             "other",
             (total - accounted).max(0.0)
         );
+        if gpu_busy_s > 0.0 {
+            let util = if total > 0.0 { gpu_busy_s / total * 100.0 } else { 0.0 };
+            eprintln!(
+                "  {:<26} {:7.2}s {util:5.1}%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)",
+                "gpu_busy(command buffers)",
+                gpu_busy_s
+            );
+        }
     }
 
     #[allow(dead_code)]
@@ -565,7 +592,7 @@ impl MetalDit {
     ) -> Result<Array> {
         let c = &self.config;
         let qkv =
-            profile::measure(&profile::ATT_QKV, || project(&format!("{prefix}.attn.qkv_proj")))?;
+            profile::measure_synced(self.device(), &profile::ATT_QKV, || project(&format!("{prefix}.attn.qkv_proj")))?;
         let norm = |name: &str| -> Result<Array> {
             let name = format!("{prefix}.attn.{name}_norm");
             if self.weights.contains(&format!("{name}.bias")) {
@@ -574,7 +601,7 @@ impl MetalDit {
             self.weights.vector(&format!("{name}.weight"))
         };
         let half = attends_in_half(self.device(), self.weights.attention_precision, c.head_dim);
-        let inputs = profile::measure(&profile::ATT_INPUTS, || {
+        let inputs = profile::measure_synced(self.device(), &profile::ATT_INPUTS, || {
             qkv.attention_inputs(
                 c.heads,
                 (&norm("q")?, &norm("k")?),
@@ -586,7 +613,7 @@ impl MetalDit {
                     && c.head_dim == 128,
             )
         })?;
-        let attended = profile::measure(&profile::ATT_CORE, || match sparse {
+        let attended = profile::measure_synced(self.device(), &profile::ATT_CORE, || match sparse {
             Some(BlockSparse::Pass(sparse)) => {
                 let gate = format!("{prefix}.attn.to_gate_compress");
                 let gate = (sparse.is_vsa() && self.weights.contains(&format!("{gate}.weight")))
@@ -597,7 +624,7 @@ impl MetalDit {
             Some(BlockSparse::Veda(veda, layer)) => veda.attend(&inputs, layer),
             None => inputs.attend(),
         })?;
-        profile::measure(&profile::ATT_OUT, || {
+        profile::measure_synced(self.device(), &profile::ATT_OUT, || {
             self.weights
                 .linear(&attended, &format!("{prefix}.attn.out_proj"))
         })
@@ -1007,6 +1034,11 @@ impl MetalDit {
     ) -> Result<(DitOutput, Option<DwdFeatures>)> {
         let c = &self.config;
         let profiling = profile::enabled();
+        let gpu0 = if profiling {
+            self.device().stats().gpu_busy_ns
+        } else {
+            0
+        };
         let step_start = Instant::now();
         if inputs.context.shape.len() != 2
             || inputs.context.shape[1] != c.text_dim
@@ -1239,7 +1271,7 @@ impl MetalDit {
             if let Some(pass) = &mut pass {
                 pass.enter(refiner + layer)?;
             }
-            let m = profile::measure(&profile::ADALN, || {
+            let m = profile::measure_synced(self.device(), &profile::ADALN, || {
                 modulation(&format!("{p}.adaln_proj.linear"), 6)
             })?;
             if fused {
@@ -1248,7 +1280,7 @@ impl MetalDit {
                         .iter()
                         .any(|part| w.adapter_reads_rows(&format!("{p}.{part}")))
                 };
-                let (updated, normed, packed) = profile::measure(&profile::PRE_ATTN, || {
+                let (updated, normed, packed) = profile::measure_synced(self.device(), &profile::PRE_ATTN, || {
                     let norm1 = w.vector(&format!("{p}.norm1.weight"))?;
                     hidden.add_norm_pack(
                         pending.as_ref().map(|(delta, gates)| (delta, gates, 5)),
@@ -1268,7 +1300,7 @@ impl MetalDit {
                     Some(&angles),
                     block_sparse(layer),
                 )?;
-                let (updated, normed, packed) = profile::measure(&profile::PRE_MLP, || {
+                let (updated, normed, packed) = profile::measure_synced(self.device(), &profile::PRE_MLP, || {
                     let norm2 = w.vector(&format!("{p}.norm2.weight"))?;
                     hidden.add_norm_pack(
                         Some((&attended, &m, 2)),
@@ -1280,17 +1312,17 @@ impl MetalDit {
                     )
                 })?;
                 hidden = updated.expect("a pass given a delta updates the residual");
-                let expanded = profile::measure(&profile::MLP_FC1, || {
+                let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
                     w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
                 })?;
                 pending = Some((
-                    profile::measure(&profile::MLP_FC2, || {
+                    profile::measure_synced(self.device(), &profile::MLP_FC2, || {
                         w.linear_gated(&expanded, &format!("{p}.mlp.fc2"))
                     })?,
                     m,
                 ));
             } else {
-                let norm = profile::measure(&profile::PRE_ATTN, || {
+                let norm = profile::measure_synced(self.device(), &profile::PRE_ATTN, || {
                     w.norm_modulate(&hidden, &format!("{p}.norm1"), c.norm_eps, (&m, &rows), 0, 1)
                 })?;
                 let attended = match &mut shard {
@@ -1302,7 +1334,7 @@ impl MetalDit {
                         block_sparse(layer),
                     )?,
                 };
-                let (updated, norm) = profile::measure(&profile::PRE_MLP, || {
+                let (updated, norm) = profile::measure_synced(self.device(), &profile::PRE_MLP, || {
                     let updated = hidden.add_gated(&attended, &m, &rows, 2)?;
                     let norm = w.norm_modulate(
                         &updated,
@@ -1315,7 +1347,7 @@ impl MetalDit {
                     Ok((updated, norm))
                 })?;
                 hidden = updated;
-                let mlp_out = profile::measure(&profile::MLP_FC1, || self.mlp(&norm, &p))?;
+                let mlp_out = profile::measure_synced(self.device(), &profile::MLP_FC1, || self.mlp(&norm, &p))?;
                 hidden = hidden.add_gated(&mlp_out, &m, &rows, 5)?;
             }
             if let Some(pass) = &mut pass {
@@ -1337,11 +1369,16 @@ impl MetalDit {
         }
 
         if profiling {
+            // Drain the async queue so this step's GPU-busy delta is complete and the
+            // wall clock honestly includes work that was still in flight at step end.
+            let _ = self.device().synchronize();
             profile::STEP_WALL.store(
                 step_start.elapsed().as_nanos() as u64,
                 std::sync::atomic::Ordering::Relaxed,
             );
-            profile::report(c.layers, layout.len());
+            let gpu_busy_s =
+                (self.device().stats().gpu_busy_ns.saturating_sub(gpu0)) as f64 / 1e9;
+            profile::report(c.layers, layout.len(), gpu_busy_s);
             profile::reset();
         }
 
