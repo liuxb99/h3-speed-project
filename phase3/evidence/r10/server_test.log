@@ -1,0 +1,9 @@
+server pid=40107
+{"generating":null,"generations":0,"memory":{"free":115448659968,"total":115448725504},"models":[],"queued":0}
+shotA_cold job=6b1d050a0000
+shotA_cold E2E=170s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 16:28 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r10/shotA_cold_server.mp4
+shotB_warm job=6b1d05b90001
+shotB_warm E2E=169s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 16:31 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r10/shotB_warm_server.mp4
+R10B-DONE

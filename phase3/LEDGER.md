@@ -381,3 +381,29 @@ buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化�
 - Stage3 路徑更新：tau1.6 warm E2E ≈ 3.1 + 4×27.0 + 28.5 + 0.4 ≈ **140s**（fox）；
   dance warm ≈ 3.1 + 4×26.0 + 28.4 + 0.4 ≈ **136s**。≤120s 仍需 VAE/融合槓桿 ≥20s——
   VAE streams 槓桿與 R08a compute-bound 結論衝突，列 R11 實測（GPU busy vs wall）。
+
+### R10b：server 模式實測（--features metal,server + --jobs）— 2026-12-12
+
+**結果（fox seed 42124，canonical QUALITY flags，tau1.6）**：
+
+| shot | TE | DiT load | lora | steps | VAE | E2E |
+|------|-----|----------|------|-------|-----|-----|
+| A cold | 2.8s | 8.0s | 15.0s | 29.0+27.0+26.9+26.9=109.8s | 29.1s | **170s** |
+| B warm | **15.3s** | 0（ resident） | 0 | **40.3**+26.9+26.9+26.9=121.0s | 27.8s | **169s** |
+
+- server warm ≈ cold（169 vs 170s）——warm 優勢被 **~26s eviction churn** 吃掉：
+  TE encode 0.3→15.3s、step0 29.0→40.3s（steps 1–3 正常 26.9s → 非熱節流，是頁面重Fault）。
+- **根因（INFERENCE，待 R10c 驗證）**：server 常駐 TE(~16GB)+DiT(~33GB)+VAE+lora+pool(≤8GB)
+  ≈ 60–68GB；同機 Strata wired ~41GB + OS ~10GB → 剩 ~17GB 游離 → 空閒頁被壓縮/置換
+  （swap 25.9/27.6GB 已近滿），下一 job 重新 fault。Worker 模式 TE 9.2–9.5s 同根因。
+- 教訓：**與 Strata 共存時，server 常駐集合必須壓進未壓縮預算**，否則 resident 名義存在、
+  實質每 job 重付 fault 稅。
+
+**R10c 對策（進行中）**：
+1. `MMH3_POOL_LIMIT_GB` env 旋鈕（poolLimit 原硬編碼 min(HW/2, 8GB)）→ server 設 3GB，
+   騰 5GB 給權重頁。
+2. A/B bucketed pool（MMH3_POOL_BUCKET=0 vs 1，leader-local fox seed42124）驗證 alloc-miss
+   修復對 step 時間的實際貢獻。
+3. 若 churn 未消除：server.rs 每 job encode 後釋放 TE（release_oldest_except），代價 +2.4s/job
+   換 −15s churn。
+
