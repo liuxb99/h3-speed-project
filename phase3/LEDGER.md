@@ -105,3 +105,10 @@
 - INT8_PRODUCT_BAND=4（phase2 調校）、TILE=128、GROUP=(64,32)、DEPTH=256。
 - **R05 攻擊順序**：①GEMM microbench（fc1/qkv shapes × band/variant sweep）②attn.core kernel 效率 ③VAE 28.7s（已 tile+chunk，調 tile size/worker）。
 - 目標路徑：step 29s→18s（fc1+qkv+core −40%）＋VAE −9s＋load/TE warm → ≤120s。
+### R05 GEMM microbench 結果（bench_h3_block_shapes，逐試同步＝誠實延遲）
+- 原生 linear_int8 路徑（含 pack）@ 生產 shape：**qkv 101.8 / fc1 102.7 / fc2 93.7 / out_proj 94.1 GOP/s**（Int8）；Fp16 ≈ 55–59 GOP/s。
+- MMH3_INT8_BAND 掃描 1/2/4/8/16/32：全部 ~102 GOP/s — **band 非瓶頸**（kernel 內部未用或已飽和）。
+- **sync-mode 矛盾解析**：若 GEMM 真跑 sync 表層速率（fc1 24 GOP/s），50 層 GEMM＝30.9s 已耗盡 step gpu_busy 29s，放不下 attn.core(~7s)与其他(~5s) → 反推生產 GEMM 實際 ~90–100 GOP/s；sync 每 op +22ms/op（650 ops ≈ 14s/step）是 commit/alloc 串行化開銷，非 GEMM 慢。sync per-op 表僅供相對排序，绝对值膨脹。
+- **結論：int8 GEMM 已達此路徑 ceiling；band 調參死路。剩餘槓桿：attn.core、finish/norm elementwise 融合、VAE 重疊、resident worker。**
+- 每 step GPU 帳（反推）：GEMM ~14.5s＋attn.core ~7s＋elementwise/norm ~5–7s ≈ 29s ✓
+- 目標路徑修正：stage2 ≤150s ＝ VAE −7s（重疊率）＋attn.core −3s＋load/TE warm −14s（R13）；stage3 ≤120s 需 finish 熔入 epilogue（−3–5s/step）＋core 再 −2s，或承認 ~130s 誠實標記。

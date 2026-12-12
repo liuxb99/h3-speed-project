@@ -612,7 +612,7 @@ impl Array {
                 flags,
                 rank as u32,
                 if precision == LinearPrecision::Int8 {
-                    INT8_PRODUCT_BAND
+                    int8_product_band()
                 } else {
                     product_band(rows, outputs, cols)
                 },
@@ -1380,6 +1380,19 @@ const INT8_PRODUCT_DEPTH: usize = 256;
 /// The row tiles the threadgroups of the INT8 product go down before taking the next column tile.
 /// Bands of 4 were the fastest for every product of a MiniMax H3 block.
 const INT8_PRODUCT_BAND: u32 = 4;
+
+/// Phase 3 R05: band depth is tunable at runtime (MMH3_INT8_BAND) — the phase-2 constant was
+/// tuned on an earlier stack; M5 Max may prefer a different depth.
+fn int8_product_band() -> u32 {
+    static BAND: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BAND.get_or_init(|| {
+        std::env::var("MMH3_INT8_BAND")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .filter(|b| (1..=64).contains(b))
+            .unwrap_or(INT8_PRODUCT_BAND)
+    })
+}
 
 /// How many row tiles the threadgroups of `packed_product`, which runs the FP16 products, go down
 /// before taking the next column tile, which decides what the ones running together share in the

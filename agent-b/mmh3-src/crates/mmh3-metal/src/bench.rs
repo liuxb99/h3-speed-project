@@ -36,6 +36,30 @@ pub fn gemm_operations_per_second(
     Ok(2.0 * m as f64 * n as f64 * k as f64 / seconds)
 }
 
+/// Phase 3 R05: rate at the real H3 block shapes (tokens=37768), int8 vs fp16, to see how far
+/// the production GEMMs sit from what this machine does at the same shape.
+#[test]
+fn bench_h3_block_shapes() {
+    let device = Device::new().unwrap();
+    let shapes = [
+        ("qkv", 37768usize, 21504usize, 5376usize),
+        ("fc1", 37768, 28672, 5376),
+        ("fc2", 37768, 5376, 14336),
+        ("out_proj", 37768, 5376, 7168),
+    ];
+    for (name, m, n, k) in shapes {
+        for precision in [LinearPrecision::Int8, LinearPrecision::Fp16] {
+            match gemm_operations_per_second(&device, precision, m, n, k, 5) {
+                Ok(ops) => println!(
+                    "BENCH {name} {:?} {}x{}x{}: {:.1} GOP/s",
+                    precision, m, n, k, ops / 1e9
+                ),
+                Err(e) => println!("BENCH {name} {:?}: ERR {e}", precision),
+            }
+        }
+    }
+}
+
 /// Bytes a second moving `bytes` from one buffer to another, counting the read and the write as
 /// the CUDA copy does, so the two backends' numbers mean the same thing.
 pub fn memory_copy_bytes_per_second(device: &Device, bytes: usize, trials: usize) -> Result<f64> {
