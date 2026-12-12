@@ -198,6 +198,13 @@ impl MetalVideoFrames {
 }
 
 impl MetalVideoDecoder {
+    /// R15b: page-touch the VAE weights when loaded, so they stay hot between server jobs.
+    pub fn warm_touch(&self) -> Result<usize> {
+        match self.weights.get() {
+            Some(weights) => weights.warm_touch(),
+            None => Ok(0),
+        }
+    }
     /// A decoder with its weights on the device, which is what a machine that decodes wants: the
     /// time a caller measures around this call is the time the upload took.
     pub fn load(

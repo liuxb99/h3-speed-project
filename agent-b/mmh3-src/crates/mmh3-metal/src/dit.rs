@@ -249,6 +249,10 @@ pub struct DitOutput {
 }
 
 impl MetalDit {
+    /// R15b: page-touch the DiT weights so they stay hot between server jobs.
+    pub fn warm_touch(&self) -> Result<usize> {
+        self.weights.warm_touch()
+    }
     /// Loads the whole DiT, or fails as out of memory when it does not fit in the GPU's share,
     /// which Metal would fill past by paging rather than refuse.
     pub fn load(file: &SafeTensors, prefix: &str) -> Result<Self> {

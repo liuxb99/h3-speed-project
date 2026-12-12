@@ -193,6 +193,32 @@ pub(crate) struct Weights {
 }
 
 impl Weights {
+    /// R15b: page-touch every weight buffer so idle pages stay resident between server jobs
+    /// (the caller gates this with MMH3_WARM_SWEEP). Returns bytes touched. One dispatch per buffer,
+    /// one thread per 4KiB — the GPU faults every page back in parallel instead of the first
+    /// GEMM re-faulting them serially under swap pressure.
+    pub fn warm_touch(&self) -> Result<usize> {
+        let sink = self.device.alloc(4, None)?;
+        let mut touched = 0usize;
+        for weight in self.tensors.values() {
+            let bytes = weight.buffer.0.bytes;
+            if bytes == 0 {
+                continue;
+            }
+            let pages = bytes / 4096 + 1;
+            self.device.run(
+                "warm_touch",
+                &[&weight.buffer, &sink],
+                &[pages as u32],
+                pages,
+                false,
+            )?;
+            touched += bytes;
+        }
+        let _ = self.device.synchronize();
+        Ok(touched)
+    }
+
     pub fn load(file: &SafeTensors, prefix: &str) -> Result<Self> {
         Self::load_selected(file, prefix, |_| true)
     }

@@ -405,6 +405,8 @@ fn generate(server: &Server, id: &str) {
             job.failure = Some(error.to_string());
         }
     }
+    // R15b: keep the resident weights' pages hot for the next job (MMH3_WARM_SWEEP=0 disables).
+    crate::resident::warm_sweep();
 }
 
 /// Takes a generation, and answers with the job rather than with the video, which is not there

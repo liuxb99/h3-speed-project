@@ -1,0 +1,12 @@
+server pid=84033 (MMH3_WARM_SWEEP=1)
+ready after 5s
+shotR15b_cold job=6b1d27990000
+shotR15b_cold E2E=164s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 18:55 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r15b/jobs/shotR15b_cold_server.mp4
+shotR15b_warm1 job=6b1d28430001
+shotR15b_warm1 E2E=133s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 18:58 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r15b/jobs/shotR15b_warm1_server.mp4
+shotR15b_warm2 job=6b1d28cd0002
+shotR15b_warm2 E2E=132s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 19:00 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r15b/jobs/shotR15b_warm2_server.mp4
+R15B-SERVER-DONE

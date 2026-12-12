@@ -10,6 +10,10 @@ pub struct MetalAudioDecoder {
 }
 
 impl MetalAudioDecoder {
+    /// R15b: page-touch the audio-VAE weights so they stay hot between server jobs.
+    pub fn warm_touch(&self) -> Result<usize> {
+        self.weights.warm_touch()
+    }
     pub fn load(file: &SafeTensors, prefix: &str) -> Result<Self> {
         let mut weights = Weights::load_selected(file, prefix, |n| {
             n.starts_with("decoder.")

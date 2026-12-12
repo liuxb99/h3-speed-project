@@ -612,3 +612,26 @@ R15 SYNC 實測（fox seed 42124, tau=1.6, 50 層, tokens=37768）：
 - **Stage 3 ≤120s 結構地板 ≈ 128–131s**（TE 2.5 + 4×25.7 + VAE 22.4–25 + audio 0.3）。
   即使所有非 GEMM 完美融合（−1–2s/step）仍 ~122–127s；≤120s 需 GEMM 效率 81%→90%+ 或非 GEMM 全消除，邊際遞減。
 - 殘餘 churn：warm step1 +2s（idle 頁被壓縮，首 GEMM re-fault）＋ TE 2.5s vs 0.3s → R15b warm-sweep 實驗。
+
+## R15b：MMH3_WARM_SWEEP 熱掃描 — TE −2.2s、step1 churn −1.2s、warm E2E 132–133s（新最佳）
+
+假設（R13/R15 殘餘 churn）：swap 24/24.5GB 近滿 → idle 期間常駐權重頁被壓縮；server 下一擊的首個 GEMM
+與 TE 序列性 re-fault（warm step1 +2s、TE 2.5s vs 0.3s cold）。
+對策：每擊結束時 GPU page-touch 全部常駐權重（ops.metal `warm_touch` kernel：每 thread 讀一 byte/4KiB，
+平行 fault-in；sink atomic 吸收讀值）。覆蓋 TE+DiT+VAE+audio-VAE+picture-VAE（實測 44.5 GiB/擊）。
+`MMH3_WARM_SWEEP` 預設 ON（=0 可關閉）；僅 server 路徑呼叫，CLI 不受影響。
+
+| 指標 | R13（無掃描） | R15b（掃描） | Δ |
+|---|---|---|---|
+| TE（warm） | 2.5s | **0.3s** | **−2.2s** |
+| step1（warm） | 28.3/28.1s | 27.0/26.6s | −1.2s |
+| VAE（warm） | 25.9/25.4s | 25.4/24.8s | −0.5s |
+| steps 總和 | 105.8–106.4s | 104.1–104.7s | −1.5s |
+| warm 內部總計 | ~134–135s | **~129.5–130.7s** | **−4s** |
+| warm E2E | ~143s | **132–133s** | −10s（含觀測雜訊） |
+
+- 三擊確定性：11,640,723 bytes ×3 完全一致 ✓。
+- warm2 內部 ~129.5s 已落在 R15 結構地板估算（128–131s）下緣。
+- step1 殘留 +0.8–1.2s：掃描後 ~10s idle 仍部分再壓縮（swap 滿）；邊際收益遞減，不再追。
+- **判定：採用，預設 ON。** Stage 2（≤150s）PASS 維持且余量扩大；Stage 3（≤120s）內部 ~129.5s 如實標記未達。
+

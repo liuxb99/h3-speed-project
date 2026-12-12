@@ -1845,3 +1845,16 @@ kernel void latent_upscaler_resize(device const half *x [[buffer(0)]], device ha
                         float(plane[(bottom * width + right) * channels]) * across;
     y[i] = half(upper * (1 - down) + lower * down);
 }
+
+// R15b: page-touch a resident weight buffer so its pages stay hot between server jobs. Idle
+// pages get compressed under swap pressure and the first GEMM after idle re-faults them
+// serially (measured: warm step1 +2s, TE 2.5s vs 0.3s). One thread per 4KiB reads one byte,
+// which faults every page back in parallel instead of one at a time on the critical path.
+kernel void warm_touch(device const uchar *x [[buffer(0)]],
+                       device atomic_uint *sink [[buffer(1)]],
+                       constant uint *p [[buffer(2)]],
+                       uint i [[thread_position_in_grid]]) {
+    if (i >= p[0])
+        return;
+    atomic_fetch_add_explicit(sink, (uint)x[i * 4096u] + 1u, memory_order_relaxed);
+}

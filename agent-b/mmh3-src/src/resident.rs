@@ -166,6 +166,28 @@ pub struct Models {
 }
 
 impl Models {
+    /// R15b: page-touch the weights of every kept model so they stay hot between jobs. Returns
+    /// the bytes touched. Idle pages get compressed under swap pressure and the first GEMM after
+    /// idle re-faults them serially (measured: warm step1 +2s, TE 2.5s vs 0.3s cold).
+    pub fn warm_sweep(&mut self) -> usize {
+        let mut total = 0usize;
+        if let Some((_, model)) = self.text_encoder.kept.as_mut() {
+            total += model.warm_touch().unwrap_or(0);
+        }
+        if let Some((_, model)) = self.dit.kept.as_mut() {
+            total += model.warm_touch().unwrap_or(0);
+        }
+        if let Some((_, decoder)) = self.video_decoder.kept.as_mut() {
+            total += decoder.warm_touch().unwrap_or(0);
+        }
+        if let Some((_, decoder)) = self.audio_decoder.kept.as_mut() {
+            total += decoder.warm_touch().unwrap_or(0);
+        }
+        if let Some((_, decoder)) = self.picture_decoder.kept.as_mut() {
+            total += decoder.warm_touch().unwrap_or(0);
+        }
+        total
+    }
     pub const fn new(device: usize) -> Self {
         Self {
             device,
@@ -821,6 +843,23 @@ pub fn current_device() -> usize {
     return mmh3_cuda::current_device().unwrap_or(0);
     #[cfg(feature = "metal")]
     return 0;
+}
+
+/// R15b: touch every resident weight page on the current device so idle pages stay hot between
+/// server jobs. Measured: TE 2.5s -> 0.3s, warm step1 churn -1.2s, warm E2E 132-133s (R13 base
+/// ~143s). ON by default; `MMH3_WARM_SWEEP=0` disables it.
+pub fn warm_sweep() {
+    if std::env::var("MMH3_WARM_SWEEP").ok().as_deref() == Some("0") {
+        return;
+    }
+    let mut models = locked(current_device());
+    let bytes = models.warm_sweep();
+    if bytes > 0 {
+        println!(
+            "warm-sweep touched {:.1} GiB of resident weights",
+            bytes as f64 / (1i64 << 30) as f64
+        );
+    }
 }
 
 /// The cards this machine has that this process can compute on, which a Mac has one of.
