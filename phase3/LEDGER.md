@@ -537,3 +537,30 @@ Server warm 預測 = TE ~3s + 4×25.8s + VAE 22.4s + audio/write 0.4s ≈ **~129
 ### 產線預設更新（R12）
 - `MMH3_VAE_BATCH` 預設 1 → **12**（實測最佳，PSNR=inf）。
 - Server 產線 env：`MMH3_POOL_LIMIT_GB=3`（與 Strata 共存必要，R10c-2 確認）。
+
+## R13：正式 server 產線量測（三連擊，全部收錄 knob 預設化）
+
+量測條件：`mmh3 server --jobs`（port 7835）+ `MMH3_POOL_LIMIT_GB=3` + VAE_BATCH=12（程式預設）+
+tau=1.6 + AnyFlow2 4step + 1344×768×124f + seed 42124（fox 標準 prompt）。三擊相同參數。
+
+| Shot | TE | steps | Σ steps | VAE | audio | 內部合計 |
+|---|---|---|---|---|---|---|
+| cold | 2.5s | 26.3/25.8/25.8/25.9 | 103.8s | 24.8s | 0.3s | **~131.4s** |
+| warm1 | 2.5s | 28.3/26.1/26.0/26.0 | 106.4s | 25.9s | 0.4s | **~135.2s** |
+| warm2 | 2.5s | 28.1/25.8/26.0/25.9 | 105.8s | 25.4s | 0.3s | **~134.0s** |
+
+三支影片位元組相同（11,640,723 B）→ 確定性 ✓。模型常駐於 server 啟動時載入（keep_models），
+三擊皆為常駐態，無 cold-load 差異 → R15「常駐引擎」目標已由 server 架構達成。
+
+### 發現
+1. **Server VAE 比 CLI 單趟慢 +2.4~3.5s**（24.8–25.9s vs CLI 22.4s）：server 自動 in-process worker
+   持有 CAPABILITY_DECODE_VIDEO → VAE 走 7 chunk IPC（每 chunk 330MiB 回傳 + to_f32 轉換）。
+   CLI leader 路徑為 GPU 單趟直編（22.4s）。→ R14 實驗：worker units 排除 video，讓 leader 在場解碼。
+2. **Warm step1 +2s 懲罰**（28.3/28.1 vs cold 26.3）：與 R10b  eviction-churn 殘跡相似但量級小；
+   step2–4 穩定 25.8–26.1s。待 R14 量測比對是否為環境雜訊（swap 23.5/24.5GB 近滿）。
+3. TE 常駐 2.5s/擊（含 worker 往返）；leader-local TE 為 3.1s — server 模式已較優。
+
+### 判定
+- **Stage 2（≤150s）PASS**：server warm ~134–135s（內部），含 HTTP/下載之 E2E ~143s 亦達標。
+- **Stage 3（≤120s）差距 ~14s**：可回收項 = VAE IPC +3s（R14）+ warm step1 +2s（待查）→ 最好 ~129s。
+  其餘缺口為 GEMM 硬體地板（4×~26s），需 step/模型級改變，如實標記。

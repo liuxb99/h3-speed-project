@@ -1,0 +1,90 @@
+serving on 127.0.0.1:7835, jobs in /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs
+generation 6b1d1c300000 begins
+loaded models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors in 2.2 s
+encoded 58 tokens in 0.3 s
+encoded 58 prompt tokens on a worker in 2.5 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64380 takes every step, 37768 tokens split 1 ways
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors in 9.8 s
+added models/loras/anyflow2_4head_bank.safetensors to 4 layers at strength 1 in 0.1 s
+added models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors to 208 layers at strength 1 in 15.5 s
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+step 0 of rank 0 in 26.3 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 26.3 s
+step 1/4 at sigma 1.0000 in 26.3 s
+step 1 of rank 0 in 25.8 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 25.8 s
+step 2/4 at sigma 0.9677 in 25.8 s
+step 2 of rank 0 in 25.8 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 25.8 s
+step 3/4 at sigma 0.9000 in 25.8 s
+step 3 of rank 0 in 25.9 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 25.9 s
+step 4/4 at sigma 0.6667 in 25.9 s
+worker 127.0.0.1:64380 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+loaded models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 0.2 s
+decoded chunk 0 in 3.9 s, 330 MiB back
+decoded chunk 1 in 3.4 s, 330 MiB back
+decoded chunk 2 in 3.4 s, 330 MiB back
+decoded chunk 3 in 3.3 s, 330 MiB back
+decoded chunk 4 in 3.7 s, 330 MiB back
+decoded chunk 5 in 3.4 s, 330 MiB back
+decoded chunk 6 in 3.4 s, 330 MiB back
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 24.8 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1c300000/video.mp4 in 0.0 s
+generation 6b1d1c300000 wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1c300000/video.mp4
+generation 6b1d1cd50001 begins
+encoded 58 tokens in 2.5 s
+encoded 58 prompt tokens on a worker in 2.5 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64380 takes every step, 37768 tokens split 1 ways
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+step 0 of rank 0 in 28.3 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 28.3 s
+step 1/4 at sigma 1.0000 in 28.3 s
+step 1 of rank 0 in 26.1 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 26.1 s
+step 2/4 at sigma 0.9677 in 26.1 s
+step 2 of rank 0 in 26.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 26.0 s
+step 3/4 at sigma 0.9000 in 26.0 s
+step 3 of rank 0 in 26.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 26.0 s
+step 4/4 at sigma 0.6667 in 26.0 s
+worker 127.0.0.1:64380 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+decoded chunk 0 in 3.9 s, 330 MiB back
+decoded chunk 1 in 3.4 s, 330 MiB back
+decoded chunk 2 in 3.4 s, 330 MiB back
+decoded chunk 3 in 3.4 s, 330 MiB back
+decoded chunk 4 in 3.7 s, 330 MiB back
+decoded chunk 5 in 3.5 s, 330 MiB back
+decoded chunk 6 in 4.2 s, 330 MiB back
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 25.9 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1cd50001/video.mp4 in 0.0 s
+generation 6b1d1cd50001 wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1cd50001/video.mp4
+generation 6b1d1d640002 begins
+encoded 58 tokens in 2.5 s
+encoded 58 prompt tokens on a worker in 2.5 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+the shares follow what the machines measured: tokens by 86, heads by 30 TOPS
+127.0.0.1:64380 takes every step, 37768 tokens split 1 ways
+rank 0 of 1 takes tokens 0..37768 and heads 0..56
+step 0 of rank 0 in 28.1 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 28.1 s
+step 1/4 at sigma 1.0000 in 28.1 s
+step 1 of rank 0 in 25.8 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 25.8 s
+step 2/4 at sigma 0.9677 in 25.8 s
+step 2 of rank 0 in 26.0 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 26.0 s
+step 3/4 at sigma 0.9000 in 26.0 s
+step 3 of rank 0 in 25.9 s, gather 0.0 s, barrier 0.0 s, read 0.0 s, attend 0.0 s, everything else 25.9 s
+step 4/4 at sigma 0.6667 in 25.9 s
+worker 127.0.0.1:64380 on Apple GPU with 128 GiB
+chunks [0, 1, 2, 3, 4, 5, 6] decode elsewhere
+decoded chunk 0 in 3.6 s, 330 MiB back
+decoded chunk 1 in 3.4 s, 330 MiB back
+decoded chunk 2 in 3.8 s, 330 MiB back
+decoded chunk 3 in 3.4 s, 330 MiB back
+decoded chunk 4 in 3.5 s, 330 MiB back
+decoded chunk 5 in 3.5 s, 330 MiB back
+decoded chunk 6 in 3.8 s, 330 MiB back
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 25.4 s
+decoded the audio in 0.3 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1d640002/video.mp4 in 0.0 s
+generation 6b1d1d640002 wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r13/jobs/6b1d1d640002/video.mp4
