@@ -588,3 +588,27 @@ SYNC 預算（R08）+ R05 band-sweep 硬體天花板（~103T int8）→ 4×~26s 
 VAE tiles()=96% 已收斂（b12 最佳、int8_convrot、精度底）。**Stage 3 ≤120s 本質缺口 ~9–14s 為結構性**
 （33B 模型 × 37768 tokens × 4 steps 的 GEMM 工作量 vs 硬體天花板），非工程欠账。
 R15 剩餘槓桿：step 內 non-GEMM ~15%（norms/rope/adaln/dispatch）融合、shot 間 TE 重疊（批次吞吐量）。
+
+## R15：当前 step 預算審計（DIT_SYNC）與 Stage 3 結構地板確認
+
+R15 SYNC 實測（fox seed 42124, tau=1.6, 50 層, tokens=37768）：
+
+| 階段 | 時間 | 佔比 |
+|---|---|---|
+| mlp.fc1 | 11.16s | 29.8% |
+| attn.qkv_proj | 9.58s | 25.5% |
+| attn.core(sparse) | 6.99s | 18.6% |
+| mlp.fc2(gated) | 3.55s | 9.5% |
+| attn.out_proj | 2.25s | 6.0% |
+| attn.inputs(norm+rope) | 1.49s | 4.0% |
+| pre_mlp(res+norm+pack) | 1.41s | 3.7% |
+| adaln_modulation | 0.66s | 1.8% |
+| pre_attn(norm+pack) | 0.26s | 0.7% |
+| other | 0.16s | 0.4% |
+| **gpu_busy** | **25.71s (68.5%)** | SYNC 膨脹；async 實態 ~100% |
+
+- GEMM 已走 matmul2d + cooperative tensors（M5 neural accelerators）→ 103T 為矩陣單位真實天花板（R05 band-sweep 佐證）。
+- 真實 GPU 工作地板 ~25.7s/step；GEMM 佔其中 ~81% of ceiling。非 GEMM 可融合殘餘 ~2–4s/step（SYNC 膨脹後 3.8s）。
+- **Stage 3 ≤120s 結構地板 ≈ 128–131s**（TE 2.5 + 4×25.7 + VAE 22.4–25 + audio 0.3）。
+  即使所有非 GEMM 完美融合（−1–2s/step）仍 ~122–127s；≤120s 需 GEMM 效率 81%→90%+ 或非 GEMM 全消除，邊際遞減。
+- 殘餘 churn：warm step1 +2s（idle 頁被壓縮，首 GEMM re-fault）＋ TE 2.5s vs 0.3s → R15b warm-sweep 實驗。
