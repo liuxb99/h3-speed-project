@@ -81,4 +81,27 @@
   - **GPU busy 72%→95%；step 42s→30.7s（−11.3s）；E2E 215→168s（−47s）**。
   - **第一階段目標 ≤180s 達成（168s）**。peak 僅 +0.6GB。
   - 剩餘非 DiT 時間 ~45s（load 13 + VAE 29 + TE 2）＝ R05+ 攻擊目標（≤150s 需 −18s）。
-  - 修復 commit e76a0ac（phase3/main，已 push）。
+  - 修復 commit e76a0ac＋default=8 commit e2f9b10（phase3/main，已 push fork）。
+  - **runK（leaving=16）無額外gain**：28.7–29.4s/step、E2E 166s → default 定為 8。
+
+## R05（2026-12-12）：SYNC 誠實歸因＋GEMM 瓶頸定位
+
+### runL（MMH3_DIT_SYNC=1＋leaving=8，1344×768×124f）
+- step wall 43.1–45.0s（sync 開銷＋14s，仅歸因用）；gpu_busy 28.4–29.0s/step（66%）。
+- **誠實 per-op 分佈（sync，per step）**：
+  | op | s | % | per-layer |
+  |---|---|---|---|
+  | mlp.fc1 | 12.22 | 27.9% | 244ms |
+  | attn.qkv_proj | 10.91 | 25.0% | 218ms |
+  | attn.core | 9.62 | 22.0% | 192ms |
+  | mlp.fc2(gated) | 3.84 | 8.8% | 77ms |
+  | attn.out_proj | 2.36 | 5.4% | 47ms |
+  | attn.inputs | 1.76 | 4.0% | 35ms |
+  | pre_mlp | 1.71 | 3.9% | 34ms |
+  | adaln/pre_attn/other | 1.32 | 3.0% | — |
+- 非同步模式（runH）的 fc2=12.1s 是佇列錯位假象；誠實值 fc2=77ms/layer。
+- **GEMM 速率對比（同為 mpp_int8_inside 家族）**：fc2-gated ≈154 GOP/s vs fc1 ≈24 GOP/s、qkv ≈27 GOP/s → 6×差距。
+  假設：fc1/qkv K 深度浅（5120=20 depth iters）vs fc2 K=30720（120 iters）→ per-tile 開銷（weight tile load/dequant scale/fp32 output write）攤提差 6×＝速率差。
+- INT8_PRODUCT_BAND=4（phase2 調校）、TILE=128、GROUP=(64,32)、DEPTH=256。
+- **R05 攻擊順序**：①GEMM microbench（fc1/qkv shapes × band/variant sweep）②attn.core kernel 效率 ③VAE 28.7s（已 tile+chunk，調 tile size/worker）。
+- 目標路徑：step 29s→18s（fc1+qkv+core −40%）＋VAE −9s＋load/TE warm → ≤120s。
