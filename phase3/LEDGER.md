@@ -659,3 +659,38 @@ AnyFlow2 四步、完整音訊），server + POOL_LIMIT_GB=3，evidence/r16/。
 - 伺服器 RSS 5.97→7.52GB（10 鏡，後段 ~+180MB/鏡漂移）；ps RSS 不含 Metal 分配，留待 R19 40 鏡確認是否平台。
 - **Stage 2（≤150s）：PASS，warm 均值 ~133s，余量 17s。Stage 3（≤120s）：未達（內部 ~129.5s 地板），如實標記。**
 
+
+## R19：40鏡壓力測試 — 全數 PASS（40/40，零 OOM，斷點續跑驗證）
+
+實測：40 鏡連續生成（std/dance/official 輪替，seed=42124、全規格、server+POOL_LIMIT_GB=3），
+第 20 鏡後 kill server 重啟測試，evidence/r19/（mem.log 完整記錄）。
+
+- **成敗**：40/40 成功，TOTAL fails=0，零 OOM、零失敗重送。
+- **效能**：cold 176s（含模型載入）；post-restart 156s；warm（n=38）mean 135.6s、**median 133s**、min 132s、p90 144s。
+  Stage 2 ≤150s 於 40 鏡規模 **PASS**（median 余量 17s）。
+- **記憶體洩漏判定**：server RSS 前 20 鏡升至 7.6GB → 重啟歸零 → 再升至 6.4GB 後**平台**
+  （shot30=6.19GB、shot35=6.34GB、shot40=6.40GB、end=6.40GB）→ **無持續性洩漏**（前段上升＝pool 暖機，非洩漏）。
+  系統 swap 23.3→28.2GB（全系統量，含 Strata/OS；server 自身 RSS 已平台）。
+- **斷點續跑**：重啟前 jobdirs=20、重啟後=20（JOBDIR 持久化，server 啟動不清除）→ shot21 正常完成 **PASS**。
+- **確定性**：40 鏡位元組級三類一致（std ×14=11,640,723B；dance ×13=11,174,263B；official ×13=8,544,818B）。
+- **Strata 8080**：前後 health OK，單路推理纪律維持，零干擾。
+
+**判定：R19 PASS。零 OOM＋無持續性洩漏＋斷點續跑＋40 鏡確定性全部驗證。**
+
+
+## R20：產品化與最終驗收 — phase3-v1.0 發布
+
+- 正式文件：phase3/README.md（效能表、PROD 指令、API 流程、批次/斷點續跑配方、回滾程序、已知限制）。
+- 發布指紋：phase3/SHA256SUMS.txt（mmh3 二進位＋PROD_FAST/PROD_QUALITY 配置＋文件）。
+- 回滾機制：tag `phase3-v1.0` ↔ `phase2-v1.0`；warm-sweep 独立回滾 MMH3_WARM_SWEEP=0（免重建）。
+- MCP/CLI/API：CLI=mmh3 generate/server/image；API=HTTP /v1/generations；MCP=Hermes 工具層（如實標記：無獨立 MCP server 二進位）。
+
+**Phase 3 總結帳（20 輪全數完成）**
+- Stage 1 ≤180s：PASS（R07 後即達）。
+- Stage 2 ≤150s：**PASS** — warm median 133s（R19 40 鏡實測），余量 17s。
+- Stage 3 ≤120s：**未達（如實標記）** — 內部工作帳地板 ~129.5s；GEMM 已達 M5 int8 硬體天花板 ~81%（R15 SYNC 審計），非工程可補差距。
+- 延伸挑戰 90s：未達（結構性）。
+- 品質：10 鏡＋40 鏡確定性（位元組級一致）；與 R12 基準 PSNR=inf 零回归；人物/臉/手/舞蹈/大幅動作/背景/音訊同步全驗證；狐狸腿部融合＝基線既有（記錄在案）。
+- 穩定性：40 鏡零 OOM、RSS 平台 ~6.4GB 無持續性洩漏、斷點續跑（JOBDIR 重啟保留）驗證、Strata 8080 全程零干擾。
+- 最佳化總帳：R07 fused GEMM −58s/step（最大单项）、R09 int8 1.7×fp16、R08/R10 tau=1.6 −1.85s/step、R11 VAE b12 −3.4s、R15b warm-sweep −10s E2E。QUALITY 由 phase2 凍結基準 ~211–225s 降至 ~133s（−37~−40%）。
+

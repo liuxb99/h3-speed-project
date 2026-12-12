@@ -1,0 +1,142 @@
+=== R19 start Sat Dec 12 19:36:34 CST 2026 ===
+strata-pre: OK
+server pid=497 (run1)
+ready after 5s (run1)
+after-startup rss=13792KB used = 23296.81M 19:36:41
+shot1(std) job=6b1d31c90000
+shot1 E2E=176s
+shot1 bytes=11640723
+shot2(dance) job=6b1d32790001
+shot2 E2E=139s
+shot2 bytes=11174263
+shot3(official) job=6b1d33040002
+shot3 E2E=144s
+shot3 bytes=8544818
+shot4(std) job=6b1d33940003
+shot4 E2E=147s
+shot4 bytes=11640723
+shot5(dance) job=6b1d34280004
+shot5 E2E=142s
+shot5 bytes=11174263
+after-shot5 rss=4909648KB used = 26024.06M 19:49:10
+shot6(official) job=6b1d34b60005
+shot6 E2E=133s
+shot6 bytes=8544818
+shot7(std) job=6b1d353b0006
+shot7 E2E=133s
+shot7 bytes=11640723
+shot8(dance) job=6b1d35c00007
+shot8 E2E=140s
+shot8 bytes=11174263
+shot9(official) job=6b1d364d0008
+shot9 E2E=132s
+shot9 bytes=8544818
+shot10(std) job=6b1d36d10009
+shot10 E2E=132s
+shot10 bytes=11640723
+after-shot10 rss=5471728KB used = 25888.06M 20:00:21
+shot11(dance) job=6b1d3755000a
+shot11 E2E=133s
+shot11 bytes=11174263
+shot12(official) job=6b1d37da000b
+shot12 E2E=132s
+shot12 bytes=8544818
+shot13(std) job=6b1d385e000c
+shot13 E2E=133s
+shot13 bytes=11640723
+shot14(dance) job=6b1d38e3000d
+shot14 E2E=137s
+shot14 bytes=11174263
+shot15(official) job=6b1d396d000e
+shot15 E2E=133s
+shot15 bytes=8544818
+after-shot15 rss=6751232KB used = 25808.06M 20:11:29
+shot16(std) job=6b1d39f1000f
+shot16 E2E=133s
+shot16 bytes=11640723
+shot17(dance) job=6b1d3a760010
+shot17 E2E=132s
+shot17 bytes=11174263
+shot18(official) job=6b1d3afa0011
+shot18 E2E=133s
+shot18 bytes=8544818
+shot19(std) job=6b1d3b7f0012
+shot19 E2E=132s
+shot19 bytes=11640723
+shot20(dance) job=6b1d3c030013
+shot20 E2E=133s
+shot20 bytes=11174263
+after-shot20 rss=7986048KB used = 25760.06M 20:22:32
+RESTART-TEST: killing server after 20 shots
+server pid=18632 (run2)
+ready after 5s (run2)
+RESTART-TEST: jobdirs before=20 after=20
+after-restart rss=13744KB used = 25760.06M 20:22:40
+shot21(official) job=6b1d3c900000
+shot21 E2E=156s
+shot21 bytes=8544818
+shot22(std) job=6b1d3d2c0001
+shot22 E2E=154s
+shot22 bytes=11640723
+shot23(dance) job=6b1d3dc60002
+shot23 E2E=143s
+shot23 bytes=11174263
+shot24(official) job=6b1d3e550003
+shot24 E2E=133s
+shot24 bytes=8544818
+shot25(std) job=6b1d3eda0004
+shot25 E2E=132s
+shot25 bytes=11640723
+after-shot25 rss=4047952KB used = 28739.00M 20:34:38
+shot26(dance) job=6b1d3f5e0005
+shot26 E2E=139s
+shot26 bytes=11174263
+shot27(official) job=6b1d3fe90006
+shot27 E2E=132s
+shot27 bytes=8544818
+shot28(std) job=6b1d406d0007
+shot28 E2E=133s
+shot28 bytes=11640723
+shot29(dance) job=6b1d40f20008
+shot29 E2E=132s
+shot29 bytes=11174263
+shot30(official) job=6b1d41760009
+shot30 E2E=134s
+shot30 bytes=8544818
+after-shot30 rss=6488304KB used = 28499.00M 20:45:48
+shot31(std) job=6b1d41fc000a
+shot31 E2E=132s
+shot31 bytes=11640723
+shot32(dance) job=6b1d4280000b
+shot32 E2E=133s
+shot32 bytes=11174263
+shot33(official) job=6b1d4305000c
+shot33 E2E=133s
+shot33 bytes=8544818
+shot34(std) job=6b1d438a000d
+shot34 E2E=133s
+shot34 bytes=11640723
+shot35(dance) job=6b1d440f000e
+shot35 E2E=132s
+shot35 bytes=11174263
+after-shot35 rss=6643312KB used = 28347.00M 20:56:51
+shot36(official) job=6b1d4493000f
+shot36 E2E=133s
+shot36 bytes=8544818
+shot37(std) job=6b1d45180010
+shot37 E2E=132s
+shot37 bytes=11640723
+shot38(dance) job=6b1d459c0011
+shot38 E2E=133s
+shot38 bytes=11174263
+shot39(official) job=6b1d46210012
+shot39 E2E=133s
+shot39 bytes=8544818
+shot40(std) job=6b1d46a60013
+shot40 E2E=132s
+shot40 bytes=11640723
+after-shot40 rss=6711136KB used = 28203.00M 21:07:54
+strata-post: OK
+TOTAL fails=0
+end rss=6711136KB used = 28203.00M 21:07:54
+R19-DONE
