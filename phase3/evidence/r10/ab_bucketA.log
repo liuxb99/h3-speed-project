@@ -1,0 +1,66 @@
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 2.4 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 27.1 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=26.63s
+  adaln_modulation              0.26s   1.0%  per-layer 5.3ms
+  pre_attn(norm+pack)           0.15s   0.6%  per-layer 3.0ms
+  attn.qkv_proj                13.55s  50.9%  per-layer 271.0ms
+  attn.inputs(norm+rope)        1.45s   5.5%  per-layer 29.0ms
+  attn.core(sparse/dense)       0.01s   0.0%  per-layer 0.2ms
+  attn.out_proj                 0.42s   1.6%  per-layer 8.5ms
+  pre_mlp(res+norm+pack)        5.92s  22.2%  per-layer 118.3ms
+  mlp.fc1                       1.18s   4.4%  per-layer 23.6ms
+  mlp.fc2(gated)                3.16s  11.9%  per-layer 63.3ms
+  other                         0.53s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    26.60s  99.9%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     566 cdb / 2243 allocs / 2206 reuses / peak 46.5 GB (device, cumulative)
+step 1/4 at sigma 1.0000 in 26.7 s, Sol-Attn routed 13.2%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=26.81s
+  adaln_modulation              0.26s   1.0%  per-layer 5.3ms
+  pre_attn(norm+pack)           0.07s   0.3%  per-layer 1.4ms
+  attn.qkv_proj                 5.41s  20.2%  per-layer 108.2ms
+  attn.inputs(norm+rope)        9.53s  35.6%  per-layer 190.6ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.43s   1.6%  per-layer 8.5ms
+  pre_mlp(res+norm+pack)        0.09s   0.3%  per-layer 1.8ms
+  mlp.fc1                       9.69s  36.1%  per-layer 193.7ms
+  mlp.fc2(gated)                0.22s   0.8%  per-layer 4.4ms
+  other                         1.11s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    27.14s 101.2%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     1079 cdb / 3122 allocs / 2918 reuses / peak 46.7 GB (device, cumulative)
+step 2/4 at sigma 0.9677 in 26.9 s, Sol-Attn routed 13.8%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=26.77s
+  adaln_modulation              0.27s   1.0%  per-layer 5.4ms
+  pre_attn(norm+pack)           0.07s   0.3%  per-layer 1.5ms
+  attn.qkv_proj                 5.33s  19.9%  per-layer 106.5ms
+  attn.inputs(norm+rope)        9.53s  35.6%  per-layer 190.6ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.1ms
+  attn.out_proj                 0.42s   1.6%  per-layer 8.4ms
+  pre_mlp(res+norm+pack)        0.09s   0.3%  per-layer 1.8ms
+  mlp.fc1                       9.68s  36.2%  per-layer 193.6ms
+  mlp.fc2(gated)                0.22s   0.8%  per-layer 4.4ms
+  other                         1.16s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    27.03s 100.9%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     1592 cdb / 4000 allocs / 3631 reuses / peak 46.7 GB (device, cumulative)
+step 3/4 at sigma 0.9000 in 26.9 s, Sol-Attn routed 14.0%
+MMH3-DIT-PROFILE tokens=37768 layers=50 blocks_phase=26.82s
+  adaln_modulation              0.26s   1.0%  per-layer 5.2ms
+  pre_attn(norm+pack)           0.07s   0.3%  per-layer 1.4ms
+  attn.qkv_proj                 5.33s  19.9%  per-layer 106.6ms
+  attn.inputs(norm+rope)        9.58s  35.7%  per-layer 191.7ms
+  attn.core(sparse/dense)       0.00s   0.0%  per-layer 0.0ms
+  attn.out_proj                 0.42s   1.6%  per-layer 8.4ms
+  pre_mlp(res+norm+pack)        0.09s   0.3%  per-layer 1.8ms
+  mlp.fc1                       9.67s  36.0%  per-layer 193.3ms
+  mlp.fc2(gated)                0.22s   0.8%  per-layer 4.4ms
+  other                         1.17s (stream setup/final projection/unaccounted)
+  gpu_busy(command buffers)    27.09s 101.0%  (GPU-side busy for this step; <100% => CPU/sync/queue gaps)
+  device                     2105 cdb / 4878 allocs / 4344 reuses / peak 46.7 GB (device, cumulative)
+step 4/4 at sigma 0.6667 in 26.9 s, Sol-Attn routed 14.1%
+decoded and submitted the video with /Users/cyliu99/AI/h3-phase3/agent-b/mmh3-src/models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 28.8 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/AI/h3-phase3/phase3/evidence/r10/ab_bucketA.mp4 in 0.0 s

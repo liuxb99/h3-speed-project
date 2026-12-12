@@ -407,3 +407,25 @@ buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化�
 3. 若 churn 未消除：server.rs 每 job encode 後釋放 TE（release_oldest_except），代價 +2.4s/job
    換 −15s churn。
 
+
+### R10c-1：bucketed pool A/B 判定 — 2026-12-12（fox seed42124 tau1.6 leader-local）
+
+| 指標 | A: bucket=0（exact） | B: bucket=1（R10 新） |
+|------|---------------------|----------------------|
+| steps 總時 | 107.4s（26.7/26.9/26.9/26.9） | 107.3s（26.7/26.8/26.9/26.9） |
+| gpu_busy | 99.9–101.2% | 99.9–100.5% |
+| alloc misses/step | ~165 | ~155 |
+| peak device | 46.7GB | **47.8GB（+1.1GB padding 浪費）** |
+| E2E（clean） | 285s（與 cargo rebuild 重疊污染） | **153s** |
+
+- **判定：bucketed pool 對 step 時間中性**（Δ0.1s）。原因：R07 fused GEMM 後 GPU 已飽和
+  （gpu_busy ~100%），queue 深度hide住 flush stalls——R03 時代（42s/step、gpu_busy 30/42s）
+  的 miss 問題已不在關鍵路徑上。
+- B 的干净 E2E 153s = TE 2.4 + DiT load ~14（page cache 熱）+ lora ~15? + steps 107.3 +
+  VAE 28.8 + audio 0.4（估算負荷項互相抵銷；實測 wall 153s）。
+- **決策**：MMH3_POOL_BUCKET 保留旋鈕、**production 預設改回 0**（exact-match）——
+  速度中性但省 1.1GB peak；對未來 16GB Mac Mini（GPU 不飽和、flush churn 可見）再評估開啟。
+- 副產學到：**與 Strata 共存時勿並行跑 build＋GPU 基準**（A 的 E2E 被 CPU 搶佔污染 +120s）。
+- 現況產線排序（fox tau1.6 每鏡成本）：leader-local clean **153s** < server warm 169s ≈
+  server cold 170s。server 只有在 churn 修復後（預測 ~141s）才重新 wins → r10c-2 實測中。
+
