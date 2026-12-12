@@ -278,3 +278,22 @@ buffers → 配置等待），非 kernel 成本；SYNC 下 pool  hit 96%（3108/
 core 8.1s ∝ routed pairs → tau↑ 直接線性縮 core。runW9：tau=2.0（激进探測），
 品質閘 = frame 對比 tau1.3 基線（runW7_sync/runW8 同 seed 同 flags）。
 若 tau2.0 路由 ~10% 且結構保留 → step −3-4s → E2E ~140s；否則退 tau1.6。
+
+**R08c tau 曲線結果**（leader-local、正典 flags、同 seed 42124、乾淨環境）：
+
+| run | tau | routing | steps/step | SSIM f55-95 vs W7 | vision 判定 |
+|---|---|---|---|---|---|
+| W8 | 1.3 | 18.0% | 28.8s | —（基線） | — |
+| W10 | 1.6 | 14.0% | 27.0s | 0.641 | 幾乎不可區分 |
+| W9 | 2.0 | 9.6% | 24.0s | 0.508 | 結構等價、質地偏軟 |
+
+- 線性模型驗證：core(18%)≈9.2s → 預測 Δ(18→14)=2.0s（實測 1.85 ✓）、
+  Δ(18→9.6)=4.3s（實測 4.8，略超線性 = routing scatter/gather 開銷一併減少 ✓）。
+- SSIM 0.5-0.64 屬路由扰動的正常像素級發散（同 seed 但注意力模式變 → 軌跡chaotic
+  分歧）；品質閘以 vision 結構/紋理比對為準，非像素一致。
+- **決定**：tau1.6 = 安全採納候選（幾乎不可區分、−1.85s/step → E2E −7.4s）；
+  tau2.0 = 激進變體（−4.8s/step → E2E −19s），质地偏軟，留待 R16-R18 dance/
+  大幅動作場景驗證後才可入 default。production default 暫緩變更，等 R09 GEMM
+  結果合併評估。
+- W11（worker-warm tau1.6）未執行（記錄修正：僅為計劃，無 log）；steps 比較
+  不受 cold/warm 影響（loading 在 steps 之外），W8 28.8s 基線同條件有效。
