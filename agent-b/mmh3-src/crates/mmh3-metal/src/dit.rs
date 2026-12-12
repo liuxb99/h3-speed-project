@@ -29,6 +29,91 @@ use mmh3_core::{
 use std::cell::RefCell;
 use std::time::Instant;
 
+/// Environment-gated per-operation timing (`MMH3_DIT_PROFILE=1`). Atomic counters accumulate over
+/// the block loop; `report` prints one line per `forward_inner` call (one denoise step) and
+/// `reset` clears them so the next step starts fresh. Off by default: zero cost when unset.
+mod profile {
+    use crate::{Error, Result};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    pub static ADALN: AtomicU64 = AtomicU64::new(0);
+    pub static PRE_ATTN: AtomicU64 = AtomicU64::new(0);
+    pub static ATT_QKV: AtomicU64 = AtomicU64::new(0);
+    pub static ATT_INPUTS: AtomicU64 = AtomicU64::new(0);
+    pub static ATT_CORE: AtomicU64 = AtomicU64::new(0);
+    pub static ATT_OUT: AtomicU64 = AtomicU64::new(0);
+    pub static PRE_MLP: AtomicU64 = AtomicU64::new(0);
+    pub static MLP_FC1: AtomicU64 = AtomicU64::new(0);
+    pub static MLP_FC2: AtomicU64 = AtomicU64::new(0);
+    pub static STEP_WALL: AtomicU64 = AtomicU64::new(0);
+
+    pub fn enabled() -> bool {
+        std::env::var_os("MMH3_DIT_PROFILE").is_some()
+    }
+
+    pub fn measure<T>(slot: &AtomicU64, body: impl FnOnce() -> Result<T>) -> Result<T> {
+        if !enabled() {
+            return body();
+        }
+        let start = Instant::now();
+        let value = body();
+        slot.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        value
+    }
+
+    pub fn reset() {
+        for slot in [
+            &ADALN,
+            &PRE_ATTN,
+            &ATT_QKV,
+            &ATT_INPUTS,
+            &ATT_CORE,
+            &ATT_OUT,
+            &PRE_MLP,
+            &MLP_FC1,
+            &MLP_FC2,
+            &STEP_WALL,
+        ] {
+            slot.store(0, Ordering::Relaxed);
+        }
+    }
+
+    pub fn report(layers: usize, tokens: usize) {
+        let read = |slot: &AtomicU64| slot.load(Ordering::Relaxed) as f64 / 1e9;
+        let total = read(&STEP_WALL);
+        let parts = [
+            ("adaln_modulation", read(&ADALN)),
+            ("pre_attn(norm+pack)", read(&PRE_ATTN)),
+            ("attn.qkv_proj", read(&ATT_QKV)),
+            ("attn.inputs(norm+rope)", read(&ATT_INPUTS)),
+            ("attn.core(sparse/dense)", read(&ATT_CORE)),
+            ("attn.out_proj", read(&ATT_OUT)),
+            ("pre_mlp(res+norm+pack)", read(&PRE_MLP)),
+            ("mlp.fc1", read(&MLP_FC1)),
+            ("mlp.fc2(gated)", read(&MLP_FC2)),
+        ];
+        let accounted: f64 = parts.iter().map(|(_, value)| *value).sum();
+        let per_layer = layers.max(1) as f64;
+        eprintln!("MMH3-DIT-PROFILE tokens={tokens} layers={layers} blocks_phase={total:.2}s");
+        for (name, seconds) in parts {
+            let share = if total > 0.0 { seconds / total * 100.0 } else { 0.0 };
+            eprintln!(
+                "  {name:<26} {seconds:7.2}s {share:5.1}%  per-layer {:.1}ms",
+                seconds / per_layer * 1e3
+            );
+        }
+        eprintln!(
+            "  {:<26} {:7.2}s (stream setup/final projection/unaccounted)",
+            "other",
+            (total - accounted).max(0.0)
+        );
+    }
+
+    #[allow(dead_code)]
+    fn unused(_: &Error) {}
+}
+
 /// A transport's failure in this backend's terms, since a block reports one error type.
 fn shard_error(error: ExchangeError) -> Error {
     Error::new(error.0)
@@ -415,7 +500,8 @@ impl MetalDit {
         sparse: Option<BlockSparse>,
     ) -> Result<Array> {
         let c = &self.config;
-        let qkv = project(&format!("{prefix}.attn.qkv_proj"))?;
+        let qkv =
+            profile::measure(&profile::ATT_QKV, || project(&format!("{prefix}.attn.qkv_proj")))?;
         let norm = |name: &str| -> Result<Array> {
             let name = format!("{prefix}.attn.{name}_norm");
             if self.weights.contains(&format!("{name}.bias")) {
@@ -424,29 +510,33 @@ impl MetalDit {
             self.weights.vector(&format!("{name}.weight"))
         };
         let half = attends_in_half(self.device(), self.weights.attention_precision, c.head_dim);
-        let inputs = qkv.attention_inputs(
-            c.heads,
-            (&norm("q")?, &norm("k")?),
-            c.norm_eps,
-            angles,
-            half,
-            false,
-            half && self.weights.attention_precision == AttentionPrecision::Int8
-                && c.head_dim == 128,
-        )?;
-        let attended = match sparse {
+        let inputs = profile::measure(&profile::ATT_INPUTS, || {
+            qkv.attention_inputs(
+                c.heads,
+                (&norm("q")?, &norm("k")?),
+                c.norm_eps,
+                angles,
+                half,
+                false,
+                half && self.weights.attention_precision == AttentionPrecision::Int8
+                    && c.head_dim == 128,
+            )
+        })?;
+        let attended = profile::measure(&profile::ATT_CORE, || match sparse {
             Some(BlockSparse::Pass(sparse)) => {
                 let gate = format!("{prefix}.attn.to_gate_compress");
                 let gate = (sparse.is_vsa() && self.weights.contains(&format!("{gate}.weight")))
                     .then(|| project(&gate))
                     .transpose()?;
-                sparse.attend(&inputs, gate.as_ref())?
+                sparse.attend(&inputs, gate.as_ref())
             }
-            Some(BlockSparse::Veda(veda, layer)) => veda.attend(&inputs, layer)?,
-            None => inputs.attend()?,
-        };
-        self.weights
-            .linear(&attended, &format!("{prefix}.attn.out_proj"))
+            Some(BlockSparse::Veda(veda, layer)) => veda.attend(&inputs, layer),
+            None => inputs.attend(),
+        })?;
+        profile::measure(&profile::ATT_OUT, || {
+            self.weights
+                .linear(&attended, &format!("{prefix}.attn.out_proj"))
+        })
     }
 
     /// This rank's heads of a block's attention inputs, projected from the rotated INT8 rows the
@@ -852,6 +942,8 @@ impl MetalDit {
         dwd: bool,
     ) -> Result<(DitOutput, Option<DwdFeatures>)> {
         let c = &self.config;
+        let profiling = profile::enabled();
+        let step_start = Instant::now();
         if inputs.context.shape.len() != 2
             || inputs.context.shape[1] != c.text_dim
             || inputs.video.shape.len() != 4
@@ -1083,21 +1175,26 @@ impl MetalDit {
             if let Some(pass) = &mut pass {
                 pass.enter(refiner + layer)?;
             }
-            let m = modulation(&format!("{p}.adaln_proj.linear"), 6)?;
+            let m = profile::measure(&profile::ADALN, || {
+                modulation(&format!("{p}.adaln_proj.linear"), 6)
+            })?;
             if fused {
                 let keep = |parts: &[&str]| {
                     parts
                         .iter()
                         .any(|part| w.adapter_reads_rows(&format!("{p}.{part}")))
                 };
-                let (updated, normed, packed) = hidden.add_norm_pack(
-                    pending.as_ref().map(|(delta, gates)| (delta, gates, 5)),
-                    &w.vector(&format!("{p}.norm1.weight"))?,
-                    c.norm_eps,
-                    (&m, &rows, 0, 1),
-                    w.linear_precision,
-                    keep(&["attn.qkv_proj", "attn.to_gate_compress"]),
-                )?;
+                let (updated, normed, packed) = profile::measure(&profile::PRE_ATTN, || {
+                    let norm1 = w.vector(&format!("{p}.norm1.weight"))?;
+                    hidden.add_norm_pack(
+                        pending.as_ref().map(|(delta, gates)| (delta, gates, 5)),
+                        &norm1,
+                        c.norm_eps,
+                        (&m, &rows, 0, 1),
+                        w.linear_precision,
+                        keep(&["attn.qkv_proj", "attn.to_gate_compress"]),
+                    )
+                })?;
                 if let Some(updated) = updated {
                     hidden = updated;
                 }
@@ -1107,27 +1204,31 @@ impl MetalDit {
                     Some(&angles),
                     block_sparse(layer),
                 )?;
-                let (updated, normed, packed) = hidden.add_norm_pack(
-                    Some((&attended, &m, 2)),
-                    &w.vector(&format!("{p}.norm2.weight"))?,
-                    c.norm_eps,
-                    (&m, &rows, 3, 4),
-                    w.linear_precision,
-                    keep(&["mlp.fc1"]),
-                )?;
+                let (updated, normed, packed) = profile::measure(&profile::PRE_MLP, || {
+                    let norm2 = w.vector(&format!("{p}.norm2.weight"))?;
+                    hidden.add_norm_pack(
+                        Some((&attended, &m, 2)),
+                        &norm2,
+                        c.norm_eps,
+                        (&m, &rows, 3, 4),
+                        w.linear_precision,
+                        keep(&["mlp.fc1"]),
+                    )
+                })?;
                 hidden = updated.expect("a pass given a delta updates the residual");
-                let expanded =
-                    w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))?;
-                pending = Some((w.linear_gated(&expanded, &format!("{p}.mlp.fc2"))?, m));
+                let expanded = profile::measure(&profile::MLP_FC1, || {
+                    w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
+                })?;
+                pending = Some((
+                    profile::measure(&profile::MLP_FC2, || {
+                        w.linear_gated(&expanded, &format!("{p}.mlp.fc2"))
+                    })?,
+                    m,
+                ));
             } else {
-                let norm = w.norm_modulate(
-                    &hidden,
-                    &format!("{p}.norm1"),
-                    c.norm_eps,
-                    (&m, &rows),
-                    0,
-                    1,
-                )?;
+                let norm = profile::measure(&profile::PRE_ATTN, || {
+                    w.norm_modulate(&hidden, &format!("{p}.norm1"), c.norm_eps, (&m, &rows), 0, 1)
+                })?;
                 let attended = match &mut shard {
                     Some(context) => self.sharded_attention(&norm, &p, Some(&angles), context)?,
                     None => self.attention(
@@ -1137,16 +1238,21 @@ impl MetalDit {
                         block_sparse(layer),
                     )?,
                 };
-                hidden = hidden.add_gated(&attended, &m, &rows, 2)?;
-                let norm = w.norm_modulate(
-                    &hidden,
-                    &format!("{p}.norm2"),
-                    c.norm_eps,
-                    (&m, &rows),
-                    3,
-                    4,
-                )?;
-                hidden = hidden.add_gated(&self.mlp(&norm, &p)?, &m, &rows, 5)?;
+                let (updated, norm) = profile::measure(&profile::PRE_MLP, || {
+                    let updated = hidden.add_gated(&attended, &m, &rows, 2)?;
+                    let norm = w.norm_modulate(
+                        &updated,
+                        &format!("{p}.norm2"),
+                        c.norm_eps,
+                        (&m, &rows),
+                        3,
+                        4,
+                    )?;
+                    Ok((updated, norm))
+                })?;
+                hidden = updated;
+                let mlp_out = profile::measure(&profile::MLP_FC1, || self.mlp(&norm, &p))?;
+                hidden = hidden.add_gated(&mlp_out, &m, &rows, 5)?;
             }
             if let Some(pass) = &mut pass {
                 pass.leave(refiner + layer);
@@ -1164,6 +1270,15 @@ impl MetalDit {
                 }
                 blocks.push((layer, states));
             }
+        }
+
+        if profiling {
+            profile::STEP_WALL.store(
+                step_start.elapsed().as_nanos() as u64,
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            profile::report(c.layers, layout.len());
+            profile::reset();
         }
 
         if let Some((delta, gates)) = pending.take() {

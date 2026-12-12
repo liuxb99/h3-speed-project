@@ -24,4 +24,9 @@
   - C R12 T2 960×544×124f：step 13.0–15.2s×4＋VAE 17.8s＝108s。
   - 39f vs 124f：1344×768 39f step 10.7s vs 124f 42s → 4× 超線性（token 3.2×）。
   - B R13–R15：int8proj 0.808（video PASS）、int8 attn-out 0.916、int8 MLP 0.702（relL2 3.43 過高不入產線）、SDPA head-major 排除。
+- **插樁完成（2026-12-12）**：`crates/mmh3-metal/src/dit.rs` 加 `MMH3_DIT_PROFILE` 環境閘門計時——
+  adaln_modulation／pre_attn(norm+pack)／attn.qkv_proj／attn.inputs(norm+rope)／attn.core(sparse/dense)／
+  attn.out_proj／pre_mlp／mlp.fc1／mlp.fc2／STEP_WALL，每步印一行帳本；close 時 zero 成本。
+  編譯 `CARGO_TARGET_DIR=~/AI/h3-phase3/mm3-target`（不碰生產 build）✅；models symlink 主 checkout 權重。
+  Profile run 執行中：1344×768×124f seed 42124 anyflow2 sol（C T3 同款指令）→ evidence/r01/。
 - 待辦：以 h3_dit_bench（H3_PROFILE）實測 124f 每 step 內部組成（attention/QKV/MLP/projection/dispatch/sync），建立 per-step 帳本。
