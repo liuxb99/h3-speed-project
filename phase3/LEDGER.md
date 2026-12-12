@@ -564,3 +564,27 @@ tau=1.6 + AnyFlow2 4step + 1344×768×124f + seed 42124（fox 標準 prompt）�
 - **Stage 2（≤150s）PASS**：server warm ~134–135s（內部），含 HTTP/下載之 E2E ~143s 亦達標。
 - **Stage 3（≤120s）差距 ~14s**：可回收項 = VAE IPC +3s（R14）+ warm step1 +2s（待查）→ 最好 ~129s。
   其餘缺口為 GEMM 硬體地板（4×~26s），需 step/模型級改變，如實標記。
+
+## R14：VAE 解碼位置 A/B（worker chunked vs leader 在場）— 中性，不採用
+
+假設：R13 發現 server VAE 24.8–25.9s 比 CLI 單趟 22.4s 慢 +2.4~3.5s，猜測是 7-chunk IPC 开销。
+實驗：server 加 `--local-worker --worker-units steps,prompt,audio`（排除 video）→ leader 自己載 VAE 單趟解碼。
+
+| 路徑 | VAE 實測 | steps |
+|---|---|---|
+| R13 server（worker chunked，全部 units） | 24.8/25.9/25.4s | 103.8–106.4s |
+| R14 server（leader 在場單趟） | 25.1/25.6/26.1s | 104.2–109.0s |
+| R14b CLI + POOL_LIMIT_GB=3（對拍） | **22.9s** | 25.5–25.9s/step |
+
+- **IPC 假設被否**：leader 在場解碼與 worker chunked 幾乎同速（25–26s vs 25–26s）。
+- **Pool limit 非主因**：R14b 證明 CLI + POOL_LIMIT_GB=3 仍是 22.9s（≈22.4s 基線）。
+- 殘差 +2.7s 為 worker↔leader latent/frame 傳輸 + process 級效應，與解碼位置無關 → 不可回收。
+- VAE 精度兩路徑相同（M5：linear=Int8、attention=Fp16，default 解析一致）→ 非精度差異。
+- R14 額外發現：TE prompt cache 可命中（warm2 TE 0.6s vs 2.5s）但不穩定，不列入計算。
+- **判定**：維持 R13 預設（worker 持全部 units）。Server VAE ~25s 為產線實態。
+
+### Step 地板計算（R14 確認）
+SYNC 預算（R08）+ R05 band-sweep 硬體天花板（~103T int8）→ 4×~26s steps 已貼近 GEMM 地板；
+VAE tiles()=96% 已收斂（b12 最佳、int8_convrot、精度底）。**Stage 3 ≤120s 本質缺口 ~9–14s 為結構性**
+（33B 模型 × 37768 tokens × 4 steps 的 GEMM 工作量 vs 硬體天花板），非工程欠账。
+R15 剩餘槓桿：step 內 non-GEMM ~15%（norms/rope/adaln/dispatch）融合、shot 間 TE 重疊（批次吞吐量）。

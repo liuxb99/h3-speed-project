@@ -1,0 +1,12 @@
+server pid=75862 units=steps,prompt,audio (video->leader)
+ready after 5s
+shotR14_cold job=6b1d20410000
+shotR14_cold E2E=166s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 18:24 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r14/jobs/shotR14_cold_server.mp4
+shotR14_warm1 job=6b1d20ec0001
+shotR14_warm1 E2E=143s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 18:27 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r14/jobs/shotR14_warm1_server.mp4
+shotR14_warm2 job=6b1d21800002
+shotR14_warm2 E2E=138s
+-rw-r--r--  1 cyliu99  staff  11640723 Dec 12 18:29 /Users/cyliu99/AI/h3-phase3/phase3/evidence/r14/jobs/shotR14_warm2_server.mp4
+R14-SERVER-DONE
