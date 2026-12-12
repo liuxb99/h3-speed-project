@@ -34,3 +34,4 @@ decoded chunk 3 in 3.9 s, 330 MiB back
 decoded chunk 4 in 3.9 s, 330 MiB back
 decoded chunk 5 in 3.9 s, 330 MiB back
 decoded chunk 6 in 3.9 s, 330 MiB back
+device 0 let go of 3 models after 900 s with nothing to do

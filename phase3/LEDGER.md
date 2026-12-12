@@ -297,3 +297,33 @@ core 8.1s ∝ routed pairs → tau↑ 直接線性縮 core。runW9：tau=2.0（�
   結果合併評估。
 - W11（worker-warm tau1.6）未執行（記錄修正：僅為計劃，無 log）；steps 比較
   不受 cold/warm 影響（loading 在 steps 之外），W8 28.8s 基線同條件有效。
+
+**R08 完成 + R09 GEMM 定量結論**（bench::bench_h3_block_shapes，正典 shapes，12/12）：
+
+| shape (tokens=37768) | Int8 | Fp16 | 比值 |
+|---|---|---|---|
+| qkv 21504×5376 | 104.7 T | 61.0 T | 1.72x |
+| fc1 28672×5376 | 105.4 T | 61.3 T | 1.72x |
+| fc2 5376×14336 | 99.0 T | 57.0 T | 1.74x |
+| out_proj 5376×7168 | 98.6 T | 57.8 T | 1.71x |
+
+- **Int8 matmul2d = 1.7x fp16 → int8 已是最優計算路徑**（M5 matrix unit int8 速率≈2x fp16，
+  實測 1.7x）。`--linear-precision fp16`（activation 側開關，權重維持 int8）預測更慢，
+  不跑 E2E（bench 已定量回答）。
+- GEMM 硬件天花板確認：~103 T。生產 GEMM 實測 ~60-70% 效率（含 activation 量化、
+  scale 應用、gate/swiglu、per-layer dispatch overhead）→ **剩餘 GEMM 槓桿 = 開銷融合**
+  （R10-12：inputs 融合進 qkv epilogue、dispatch 合併），非計算精度。
+- Int4/fp8：matmul2d 無原生 4-bit/8-bit-float 型別（int8=char 已為最低原生精度），
+  int4 需 manual unpack → 無速率增益。关闭。
+- Attn core 同樣接近天花板：QK int8 matmul2d (103T) + PV half matmul2d (59T) + exp2 SFU；
+  int8-QK 僅 −1.5% 實測佐證 traffic 非瓶頸（compute-bound）。V-int8 預期增益 <5% core，
+  性價比低 → 降级為 R13+ 备选。
+- **120s 路徑 recalculated**：155s − 7.4 (tau1.6) − 8-12 (inputs 融合+dispatch 合併)
+  − 5 (VAE/audio 重疊) ≈ **~130-136s**；stage3 ≤120s 尚缺 ~10-16s → 需 tau2.0-2.5
+  （R16-R18 dance/大幅動作品質驗證後）或如实標記 borderline。90s 延伸挑戰需 step/模型
+  層級改變，如實標記。
+
+**R09 結論**：量化與 GEMM 軸線已達硬件地板（int8 103T、int8 attention、fused epilogue
+全部到位）。剩餘研发資源轉注：(1) R10-12 融合開銷（inputs/RoPE shuffle、dispatch 合併、
+buffer 重用）；(2) R13-15 VAE/audio/MP4 流水重疊 + 常駐 worker 硬化；(3) R16-18 全規格
+整合實測 + tau 品質驗證；(4) R19-20 40 鏡壓力測試 + 產品化。
