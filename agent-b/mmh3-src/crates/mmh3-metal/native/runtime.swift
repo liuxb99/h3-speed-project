@@ -62,6 +62,17 @@ private final class Context {
         }
         return 8
     }()
+    /// R10: bucketed pool. Sparse routing changes Q/K/V buffer sizes every step, so exact-length
+    /// matching misses (~300 allocs/step measured in R08); each miss can drain the command queue,
+    /// which is GPU starvation. Rounding sizes up to 64KiB (<1MiB) or 1MiB buckets lets the
+    /// near-miss sizes reuse pooled buffers. Padding is never read: kernels take their own length
+    /// arguments and Rust accounts requested bytes. R10c-1 A/B verdict: speed-neutral on a
+    /// GPU-saturated post-R07 engine (107.3 vs 107.4s steps) at +1.1GB peak padding — so the
+    /// default is exact matching again; MMH3_POOL_BUCKET=1 opts in (e.g. 16GB Mac Mini where
+    /// the GPU is not saturated and flush churn is visible).
+    let poolBucket: Bool = {
+        ProcessInfo.processInfo.environment["MMH3_POOL_BUCKET"] == "1"
+    }()
     var pooledBytes = 0 {
         didSet { pooled(pooledBytes - oldValue) }
     }
@@ -86,7 +97,15 @@ private final class Context {
 
         self.device = device
         self.queue = queue
-        poolLimit = min(Int(device.recommendedMaxWorkingSetSize) / 2, 8 << 30)
+        // R10c: env-cappable pool limit. A server that coexists with other GPU residents
+        // (Strata on the same Mac) needs headroom for weights, or idle weight pages get
+        // compressed/swapped between jobs and the next job re-faults them (measured: TE
+        // encode 0.3s -> 15.3s, step0 29s -> 40.3s in R10b server warm shots).
+        if let v = ProcessInfo.processInfo.environment["MMH3_POOL_LIMIT_GB"], let gb = Int(v), gb > 0 {
+            poolLimit = gb << 30
+        } else {
+            poolLimit = min(Int(device.recommendedMaxWorkingSetSize) / 2, 8 << 30)
+        }
         let options = MTLCompileOptions()
         options.mathMode = .safe
         library = try device.makeLibrary(source: source, options: options)
@@ -484,6 +503,17 @@ func metalStats(_ pointer: UnsafeMutableRawPointer, _ output: UnsafeMutablePoint
     }
 }
 
+/// R10: pool bucket granularity — 64KiB below 1MiB, 1MiB below 1GiB, 16MiB above. Padding is
+/// never read: kernels take their own length arguments and the Rust side accounts requested bytes.
+func bucketBytes(_ n: Int) -> Int {
+    guard n > 0 else { return 0 }
+    let gran: Int
+    if n < (1 << 20) { gran = 1 << 16 }
+    else if n < (1 << 30) { gran = 1 << 20 }
+    else { gran = 1 << 24 }
+    return ((n + gran - 1) / gran) * gran
+}
+
 @_cdecl("mmh3_metal_alloc")
 func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: UnsafeRawPointer?)
     -> UnsafeMutableRawPointer?
@@ -496,9 +526,11 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
             }
 
             let result: MTLBuffer
-            if let index = ctx.reusable.lastIndex(where: { $0.length == bytes }) {
+            // R10: bucketed pool sizes so routing-variable buffers still hit the pool.
+            let request = ctx.poolBucket ? bucketBytes(bytes) : bytes
+            if let index = ctx.reusable.lastIndex(where: { $0.length == request }) {
                 result = ctx.reusable.remove(at: index)
-                ctx.pooledBytes -= bytes
+                ctx.pooledBytes -= result.length
                 ctx.reuses += 1
             } else {
                 // Only a pool MISS drains the queue: the batches before this one hand back
@@ -506,7 +538,7 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
                 // needs. A pool HIT must not stall — R03 measured ~99% of large allocations
                 // were hits, and the unconditional flush(leaving:1) cost ~12s/step of GPU
                 // starvation (gpu_busy 30s vs 42s wall).
-                if ctx.pending != nil, ctx.allocatedSinceSync + bytes > 256 * 1024 * 1024 {
+                if ctx.pending != nil, ctx.allocatedSinceSync + request > 256 * 1024 * 1024 {
                     do {
                         try ctx.flush(leaving: ctx.allocLeaving)
                     } catch {
@@ -517,13 +549,13 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
                 // Pooled buffers count as free, so they go before an allocation takes the device
                 // past what one process should fill.
                 let share = Int(ctx.device.recommendedMaxWorkingSetSize)
-                while !ctx.reusable.isEmpty, ctx.device.currentAllocatedSize + bytes > share {
+                while !ctx.reusable.isEmpty, ctx.device.currentAllocatedSize + request > share {
                     ctx.pooledBytes -= ctx.reusable.removeFirst().length
                 }
-                guard let allocated = ctx.device.makeBuffer(length: bytes, options: .storageModeShared)
+                guard let allocated = ctx.device.makeBuffer(length: request, options: .storageModeShared)
                 else {
                     _ = fail(
-                        BridgeError.message("Metal buffer allocation failed (\(bytes) bytes)"),
+                        BridgeError.message("Metal buffer allocation failed (\(request) bytes)"),
                         outOfMemory: true
                     )
                     return nil
@@ -534,7 +566,7 @@ func metalAlloc(_ pointer: UnsafeMutableRawPointer, _ bytes: Int, _ data: Unsafe
                 ctx.peakBytes = max(ctx.peakBytes, UInt64(ctx.device.currentAllocatedSize))
             }
 
-            ctx.allocatedSinceSync += bytes
+            ctx.allocatedSinceSync += request
             if let data {
                 result.contents().copyMemory(from: data, byteCount: bytes)
                 // A model's weights go back to the device with the model rather than into the pool.
