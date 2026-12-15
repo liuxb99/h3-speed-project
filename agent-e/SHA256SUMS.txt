@@ -1,0 +1,42 @@
+# SHA256 manifest — full-resolution (1344x768) videos, verified 2026-12-12 by Agent E
+# Generated: shasum -a 256 + ffprobe; full-decode (ffmpeg -f null) verified zero errors on all
+01c298780ba59d908dfcae2b69daa24b51553fc364e9c1345a5d2d30c3eae548  /Users/cyliu99/AI/h3-phase2/wt-a/agent-b/logs/T3_pih3vae_std.mp4
+    video=1344,768,124 audio=aac,32000,2
+d4241989e40d5989483a320e66503c024cc6ab574a2d245217038a4a95a4aa90  /Users/cyliu99/AI/h3-phase2/wt-a/agent-b/logs/T3_dwd_f90r.mp4
+    video=1344,768,90 audio=aac,32000,2
+5dc24c350bd4c884f6d0af7bd914601ae4f42599c27a15125db9ca7c05884186  /Users/cyliu99/AI/h3-phase2/wt-a/agent-b/logs/T3_dwd_f49.mp4
+    video=1344,768,56 audio=aac,32000,2
+2eeb7921e34cbea1731133b1a47866d927e09c4ed6d25847abf50b926f9aade5  /Users/cyliu99/AI/h3-phase2/wt-a/agent-a/runs/t3/output/video-0001.mp4
+    video=1344,768,124 audio=aac,32000,2
+e5359f20cff7077056801c3cbe86d3eb3ebd8c68484a61b6ff43fdb013410c5b  /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/round2_jobs/6b1b89100003/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+1558d055157f9a787d50c3d87f78096ff7d282572c0b205c5e4c26303ec70f9c  /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/t3_mmh3_resident/videos/6b1c31f20001.mp4
+    video=1344,768,124 audio=aac,32000,2
+8c8256ef206fcc46d2cbdfc7b8a1cccfd976a4aa7553670c7defc27fb9ef5729  /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/t3_mmh3_resident/videos/6b1c33020002.mp4
+    video=1344,768,124 audio=aac,32000,2
+0d004ae3fa4fca9114d69d7341fdf1886d427b4d122e0e9bd513bc77c3b14e26  /Users/cyliu99/AI/h3-phase2/wt-a/RESULTS/a2_evidence/t3_mmh3_resident/videos/6b1c30f20000.mp4
+    video=1344,768,124 audio=aac,32000,2
+4cae76b318827bca94e96a6e675a3eed93fd146653e22bbc25a0570050d199da  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c28190005/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+203f78c7ebfa8ff8abfdb943a96ae042e406fe3a7990dc6fa925454d97815428  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c2b160008/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+7d17c0ddd28726d9cd6c59c026fcf554b5fb83dc27a7b16725ac4ae0c2bfd003  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c290d0006/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+35bbfea9bc627ab83b2b17a8f96ab60ab0248fe36eee8d2cafb968a0c2a650fd  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c2a140007/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+e8456121fbb0ef50112a954a7f987b494f1b33b1aa13518496f3acd10d6f0ff6  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c2c1a0009/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+3659c1641386d1732f7254bac3979ddc5527292521014841abf8e0aa92c1751b  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c271c0004/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+7be313136000ef3fa2bbd506f637ba6a9ecc15121722752bf1c68e8767230a35  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c25280002/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+dabe18436f6cc219af176e8ae469c107672413f14ee10c5e1e62decc54b3c2ae  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c241a0001/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+adf4cf0749e32bdd57f1881af7a452ce6f513ca4a61fabe2df31905bdcadd8a7  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c23130000/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+4db010d42a77c37f5adaa07569f4ce5a413e55baf1f0f973529b12352ccc975d  /Users/cyliu99/AI/h3-phase2/wt-d/agent-d/phase2/runs/d3-batch1/jobs_mmh3/6b1c262a0003/video.mp4
+    video=1344,768,124 audio=aac,32000,2
+33973b681928ad722ea0aac2caaf96e289ae5561832bfae92e397cbca4d27585  /Users/cyliu99/AI/h3-speed-project-20261210/RESULTS/videos/mmh3_T3_warm_eR30/out.mp4
+    video=1344,768,124 audio=aac,32000,2
+0010ba7df2d6496cd07842cb01ee7c87fcbf447a05ce25c2865f0dee067e679b  /Users/cyliu99/AI/h3-speed-project-20261210/RESULTS/videos/mmh3_T3_cold_eR30/out.mp4
+    video=1344,768,124 audio=aac,32000,2
