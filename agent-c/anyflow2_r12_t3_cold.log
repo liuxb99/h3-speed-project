@@ -1,0 +1,36 @@
+=== R12 t3_cold start 2026-12-12 06:46:50 ===
+--- pre: swap/disk/strata ---
+vm.swapusage: total = 23552.00M  used = 21950.31M  free = 1601.69M  (encrypted)
+/dev/disk3s5   926Gi   833Gi    46Gi    95%    1.6M  483M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+encoded 58 prompt tokens with 0 pictures, 0 clips and 0 sounds in 1.7 s
+Metal DiT INT8-weight products: Int8, attention: Fp16
+anyflow2: 4 video heads at [1.0, 0.96774185, 0.9, 0.66666657], 4 audio heads at [1.0, 0.8823529, 0.69230765, 0.33333322]
+applied models/loras/anyflow2_4head_bank.safetensors to 4 layers and tensors
+added 208 LoRA adapters from models/loras/anyflow2_h3_t2va_33b_4step_mmh3.safetensors
+loaded models/diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors on Apple M5 Max in 11.9 s
+1344×768, 124 frames (5.17 s), 58 text tokens, 4 steps, seed 42124
+step 1/4 at sigma 1.0000 in 42.5 s, Sol-Attn routed 17.6%
+step 2/4 at sigma 0.9677 in 41.9 s, Sol-Attn routed 18.2%
+step 3/4 at sigma 0.9000 in 42.0 s, Sol-Attn routed 18.3%
+step 4/4 at sigma 0.6667 in 41.8 s, Sol-Attn routed 18.4%
+decoded and submitted the video with models/vae/minimax_h3_video_vae_int8_convrot.safetensors in 28.2 s
+decoded the audio in 0.4 s
+wrote /Users/cyliu99/.hermes/cache/scratch/anyflow2_r12_t3_cold.mp4 in 0.0 s
+EXIT=0 E2E_WALL_S=211
+--- post: swap/disk/strata ---
+vm.swapusage: total = 23552.00M  used = 21942.31M  free = 1609.69M  (encrypted)
+/dev/disk3s5   926Gi   833Gi    46Gi    95%    1.6M  483M    0%   /System/Volumes/Data
+{"status": "ok", "max_context": 262144, "model": "qwen4-35b-a3b-abliterated-ud-iq4_xs-mac", "family": "qwen4", "images": true, "api_key": false, "image_generation": false, "loaded": true, "service": "strata"}
+--- ffprobe ---
+codec_name=h264
+width=1344
+height=768
+avg_frame_rate=24/1
+nb_read_frames=124
+duration=5.166667
+codec_name=aac
+sample_rate=32000
+channels=2
+-rw-------  1 cyliu99  staff  11489283 Dec 12 06:50 /Users/cyliu99/.hermes/cache/scratch/anyflow2_r12_t3_cold.mp4
+=== R12 t3_cold done 2026-12-12 06:50:22 exit=0 ===

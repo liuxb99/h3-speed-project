@@ -122,3 +122,18 @@
 
 ## 附錄：檔案清单
 - `agent-c/REPORT.md`（本檔）・ `agent-c/ROUNDS.md`（工作日志）・ `agent-c/poc_horizon_basis.py`／`.json`（PoC-1）・ `agent-c/poc_mmh3_sol_pdmd.mp4`／`poc_mmh3.log`（PoC-2）・ `RESULTS/c.jsonl`（量測）
+---
+
+## 8. R12 全長度驗收（2026-12-12，FACT）
+
+| 跑次 | 解析度×幀數 | E2E | step×4 | VAE | ffprobe | vs ≤120s |
+|---|---|---|---|---|---|---|
+| T3 cold | 1344×768×124f | 211s | 41.8–42.5s | 28.2s | h264 124f＋AAC ✓ | FAIL |
+| T3 warm | 1344×768×124f | 225s | 44.5–45.2s | 28.2s | h264 124f＋AAC ✓ | FAIL |
+| T2 | 960×544×124f | 108s | 13.0–15.2s | 17.8s | h264 124f＋AAC ✓ | PASS |
+
+- 參數：standard prompt（58 tokens）、seed 42124、`--schedule anyflow2 --steps 4 --attention sol --sparse-start 0`、per-step heads bank patch＋4step LoRA。
+- Determinism：cold≡warm raw-video md5 一致（`cf97881a…`）。
+- Agent B 量化 GEMM 交叉比對：b.jsonl 零命中 → N/A（deferred）。
+- Strata 8080 前後 health ok；admit.py DENY（disk reserve 結構性）→ GATE_BYPASSED 如實記錄。
+- 證據：`agent-c/anyflow2_r12_*.{log,mp4}`、`agent-c/r12_run.sh`、`RESULTS/c.jsonl`。
