@@ -736,6 +736,22 @@ impl Array {
         Ok(out)
     }
 
+    /// Write a contiguous row tile directly into an existing output using the concat kernel.
+    pub(crate) fn copy_rows_into(&self, output: &mut Self, start: usize) -> Result<()> {
+        if self.cols != output.cols
+            || start.checked_add(self.rows).is_none_or(|end| end > output.rows)
+        {
+            return Err(Error::new("row copy exceeds destination".into()));
+        }
+        self.device().run(
+            "copy_rows",
+            &[&self.buffer, &output.buffer],
+            &[self.len() as u32, self.cols as u32, output.cols as u32, start as u32, 0],
+            self.len(),
+            false,
+        )
+    }
+
     pub fn concat(parts: &[Self], columns: bool) -> Result<Self> {
         let first = parts
             .first()

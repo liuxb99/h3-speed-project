@@ -189,6 +189,9 @@ pub fn add_projected_skip(
     if strength == 0.0 {
         return Ok(hidden.clone());
     }
+    if std::env::var("MMH3_METAL_POSE_TILED_SKIP").as_deref() == Ok("1") {
+        return add_projected_skip_tiled(hidden, projected_skip, bias, segments, strength);
+    }
     let parts = segments.iter().map(|segment| {
         let base = hidden.slice(segment.start, segment.len(), 0, hidden.cols)?;
         if !receives_skip(segment.kind) {
@@ -200,10 +203,79 @@ pub fn add_projected_skip(
     Array::concat(&parts, false)
 }
 
+/// Bound all five tile-sized arrays requested along the ordinary floating-point path
+/// (base slice, skip slice, bias add, scale, final add). Device bucket padding and
+/// already-resident full-sized tensors are not included in this scratch estimate.
+const SKIP_TILE_SCRATCH: usize = 32 * 1024 * 1024;
+const SKIP_TILE_ARRAYS: usize = 5;
+
+fn skip_tiles(segments: &[Segment], width: usize) -> Result<Vec<(usize, usize, bool)>> {
+    let row_scratch = width.checked_mul(std::mem::size_of::<f32>() * SKIP_TILE_ARRAYS)
+        .filter(|&bytes| bytes > 0 && bytes <= SKIP_TILE_SCRATCH)
+        .ok_or_else(|| Error::new("ControlNet skip tile width cannot fit one row".into()))?;
+    let rows_per_tile = SKIP_TILE_SCRATCH / row_scratch;
+    let mut plan = Vec::new();
+    for segment in segments {
+        let mut row = segment.start;
+        while row < segment.end {
+            let rows = (segment.end - row).min(rows_per_tile);
+            plan.push((row, rows, receives_skip(segment.kind)));
+            row += rows;
+        }
+    }
+    Ok(plan)
+}
+
+fn add_projected_skip_tiled(
+    hidden: &Array, projected_skip: &Array, bias: &Array, segments: &[Segment], strength: f32,
+) -> Result<Array> {
+    let tiles = skip_tiles(segments, hidden.cols)?;
+    let mut output = Array::empty(hidden.device(), hidden.rows, hidden.cols)?;
+    for (start, rows, apply) in tiles {
+        {
+            let base = hidden.slice(start, rows, 0, hidden.cols)?;
+            if apply {
+                let skip = projected_skip.slice(start, rows, 0, hidden.cols)?;
+                let updated = base.add(&skip.add(bias)?.unary(0, strength)?)?;
+                updated.copy_rows_into(&mut output, start)?;
+            } else {
+                base.copy_rows_into(&mut output, start)?;
+            }
+        }
+        // Complete the copy before another tile. Retired buffers may be reused by the
+        // existing pool; queued tiles cannot silently multiply the live scratch regions.
+        hidden.device().synchronize()?;
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::Device;
+
+    #[test]
+    fn tiled_skip_covers_every_row_with_bounded_scratch_and_respects_audio() {
+        let segments = [
+            Segment { kind: SegmentKind::Text, start: 0, end: 2 },
+            Segment { kind: SegmentKind::Audio, start: 2, end: 402 },
+            Segment { kind: SegmentKind::Video, start: 402, end: 12432 },
+        ];
+        let width = 5376;
+        let mut last = 0;
+        let mut applied = 0;
+        for (start, rows, apply) in skip_tiles(&segments, width).unwrap() {
+            assert_eq!(start, last);
+            assert!(rows * width * 4 * SKIP_TILE_ARRAYS <= SKIP_TILE_SCRATCH);
+            assert_eq!(apply, !(2..402).contains(&start));
+            if apply { applied += rows; }
+            last += rows;
+        }
+        assert_eq!(last, 12432);
+        assert_eq!(applied, 12032);
+        assert!(skip_tiles(&segments, 0).is_err());
+        assert!(skip_tiles(&segments, usize::MAX).is_err());
+    }
 
     /// Explicitly selected real files only. No DiT forward, no VAE or full control blocks.
     #[test]
@@ -267,6 +339,8 @@ mod tests {
         let skip = branch.linear(&weight).unwrap();
         let result = add_projected_skip(&hidden, &skip, &bias, &segments, 0.5).unwrap();
         assert_eq!(result.to_f32().unwrap(), [3.,11.,10.5,51.,5.,6.,16.5,59.,9.,10.,11.,12.,30.5,91.]);
+        let tiled = add_projected_skip_tiled(&hidden, &skip, &bias, &segments, 0.5).unwrap();
+        assert_eq!(tiled.to_f32().unwrap(), result.to_f32().unwrap());
         assert_eq!(add_projected_skip(&hidden, &skip, &bias, &segments, 0.).unwrap().to_f32().unwrap(), hidden.to_f32().unwrap());
         assert!(add_projected_skip(&hidden, &skip, &bias, &segments[1..], 0.5).is_err());
     }

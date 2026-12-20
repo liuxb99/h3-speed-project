@@ -65,3 +65,11 @@ O87 私網單次原檔傳送成功；Mac 端僅取授權檔名，串流雜湊並
 **小型 input projection：BLOCKED_SAFETY，未進入 Metal Device。** 只准已驗 4.04 MiB 投影子集，檔內上限 5 MiB、程序限額 64 MiB。一次呼叫前 Strata 4/4 閒置、既有 governor ALLOW，swap 22.35 GiB、壓力正常，但 physical free 13.43 GiB 低於既有 24 GiB 硬閘，Rust 停在取得 Device／配置前。未讀取投影權重 payload，未執行真實投影、完整影片或重試，不能視為品質 PASS 或 FAIL。後驗 Strata healthy/loaded 且 4 槽全閒；沒有 purge、停止程序或改動服務。
 
 觀測上，在收件／雜湊前後 governor 剩餘 free 約 27.5→13.34 GiB、inactive 參考 47.61→59.49 GiB、compressed 1.72 GiB 和 swap 22.35 GiB 不變；後測 file-backed 約 52.36 GiB、系統壓力 free 指標 94%。分布支持有大量可回收頁，不證明 14 GiB 差都由該檔造成。這也不是物理 start gate 的替代數字；讓 OS 自然回收，唯讀觀察，待另行協調才重驗。
+
+## 低記憶體 skip 工作區（研究 opt-in）
+
+既有 h3.c 低記憶體分段邏輯的可重用原則是只保留一段活化並在段落完成後回收；mmh3 already 有 Metal 指令批次、fence、copy_rows 與 pool。新增 `MMH3_METAL_POSE_TILED_SKIP=1`（預設關閉）只針對 ControlNet skip 的後置加法，沿用同一 slice／bias add／scale／add 順序、音訊段原樣複製。各段切成 FP32 列 tile，寫入同一完整輸出，不再持有「所有分段輸出」及另一次 concat。每個 tile 結束 fence 防止後續 tile 配置堆疊；代價可能是額外 dispatch/等待。沒有把低畫質 IQ1_S、更換模型、放寬 gate 或加速時的鬼影引入這個候選。
+
+以 hidden=5376 推算每 tile 最多 312 列；五個工作陣列 requested bytes ≤32 MiB，不含完整輸入/輸出、Metal bucket padding、pool、attention 或其他活化。672×384×124f 的 video-only 完整 hidden 約191 MiB、768×448 約255 MiB，舊 concat 至少會額外留一份所有分段的總輸出直到拷貝，因此這是局部生命週期改進，**不是實測全機峰值節省**。未減低 24／36.22 GiB 安全閘，既有原始配方不變。
+
+唯讀 CPU tile 計畫測試確認範圍全覆蓋、每 tile 限額、音訊遮罩及錯誤尺寸拒絕；Metal CLI build 檢查通過。既有七段數值測試已加同方法逐值對照，但本輪不啟動 GPU，因此 tiled 真機等價、耗時、MP4、無鬼影仍 NOT_VERIFIED。
