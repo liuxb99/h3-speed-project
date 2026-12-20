@@ -36,9 +36,13 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
     use std::time::Instant;
 
     let (arguments, ffmpeg_arguments) = split_ffmpeg_arguments(arguments);
+    #[cfg(feature = "metal")]
+    let allowed = &[OPTIONS, &["out", "audio-vae"], crate::generation::POSE_OPTIONS].concat();
+    #[cfg(feature = "cuda")]
+    let allowed = &[OPTIONS, &["out", "audio-vae"]].concat();
     let mut options = parse_options(
         arguments,
-        &[OPTIONS, &["out", "audio-vae"]].concat(),
+        allowed,
         FLAGS,
         usage,
     )?;
@@ -51,6 +55,8 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         }
         crate::models::load_algorithm_cache();
     }
+    #[cfg(feature = "metal")]
+    crate::generation::guard_pose_cli(&options)?;
     let dwd_path = crate::models::model_file(&options, "dwd", &["patches", "loras"])?;
     let dwd_file = if let Some(path) = dwd_path.as_deref() {
         if options.contains_key("patch") {
@@ -99,6 +105,8 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         &audio,
     );
 
+    #[cfg(feature = "metal")]
+    crate::generation::guard_pose_cli(&options)?;
     match video {
         SampledVideo::Latent(video) => decode_video(&options, &settings, &video, &mut output)?,
         SampledVideo::Dwd(features) => {

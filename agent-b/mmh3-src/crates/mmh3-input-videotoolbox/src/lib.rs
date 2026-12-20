@@ -223,10 +223,35 @@ unsafe impl Send for Decoder {}
 /// Decodes the first `frames` frames of a file's video track as `[frames, height, width, 3]` in
 /// [0, 1]. Fewer frames come back when the track is shorter.
 pub fn decode_frames(file: &mut Mp4File, frames: usize) -> io::Result<Tensor> {
+    decode(file, frames, None)
+}
+
+/// Exact, bounded RGB allocation for a pre-sized ControlNet clip.
+pub fn decode_control_frames(
+    file: &mut Mp4File, frames: usize, width: usize, height: usize, rgb_bytes_budget: usize,
+) -> io::Result<Tensor> {
+    if [file.track().width, file.track().height] != [width, height] {
+        return Err(io::Error::other("ControlNet track has unexpected dimensions"));
+    }
+    let values = [frames, width, height, 3].into_iter().try_fold(1usize, usize::checked_mul)
+        .ok_or_else(|| io::Error::other("ControlNet RGB allocation overflow"))?;
+    // Margin for two full RGB frames plus VideoToolbox decode surfaces/temporary data.
+    let need = values.checked_mul(size_of::<f32>()).and_then(|n| n.checked_add(32 << 20))
+        .ok_or_else(|| io::Error::other("ControlNet RGB budget overflow"))?;
+    if need > rgb_bytes_budget {
+        return Err(io::Error::other("ControlNet RGB budget exceeded"));
+    }
+    decode(file, frames, Some(([width, height], values)))
+}
+
+fn decode(file: &mut Mp4File, frames: usize, exact: Option<([usize; 2], usize)>) -> io::Result<Tensor> {
     let parameter_sets = file.track().parameter_sets.clone();
     let positions = file.track().display_positions();
     let mut decoder = Decoder::open(&parameter_sets)?;
     let mut pixels: Vec<f32> = Vec::new();
+    if let Some((_, values)) = exact {
+        pixels.try_reserve_exact(values).map_err(io::Error::other)?;
+    }
     let mut decoded = 0;
     for (index, &position) in positions.iter().enumerate() {
         if decoded >= frames {
@@ -234,11 +259,11 @@ pub fn decode_frames(file: &mut Mp4File, frames: usize) -> io::Result<Tensor> {
         }
         let unit = file.access_unit(index)?;
         decoder.feed(&unit, position)?;
-        decoded += collect(&mut decoder, &mut pixels, frames - decoded)?;
+        decoded += collect(&mut decoder, &mut pixels, frames - decoded, exact.map(|(canvas, _)| canvas))?;
     }
     if decoded < frames {
         decoder.flush()?;
-        decoded += collect(&mut decoder, &mut pixels, frames - decoded)?;
+        decoded += collect(&mut decoder, &mut pixels, frames - decoded, exact.map(|(canvas, _)| canvas))?;
     }
     if decoded == 0 {
         return Err(io::Error::other("the video track decoded no frame"));
@@ -248,10 +273,16 @@ pub fn decode_frames(file: &mut Mp4File, frames: usize) -> io::Result<Tensor> {
 }
 
 /// Moves up to `wanted` ready frames into `pixels`, returning how many it took.
-fn collect(decoder: &mut Decoder, pixels: &mut Vec<f32>, wanted: usize) -> io::Result<usize> {
+fn collect(
+    decoder: &mut Decoder, pixels: &mut Vec<f32>, wanted: usize, exact: Option<[usize; 2]>,
+) -> io::Result<usize> {
     let mut taken = 0;
     while taken < wanted {
         let Some(nv12) = decoder.take()? else { break };
+        let (width, height) = decoder.size();
+        if exact.is_some_and(|expected| expected != [width, height]) {
+            return Err(io::Error::other("ControlNet decoder changed canvas dimensions"));
+        }
         pixels.extend(decoder.to_rgb(&nv12).data);
         taken += 1;
     }
@@ -276,4 +307,18 @@ mod tests {
         );
         assert!(length_prefixed(&[0, 0, 0, 1]).is_err());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_control_read_matches_existing_video_decoder() {
+    use std::path::Path;
+    let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../logs/T1_fasth3_std.mp4"));
+    let mut file = Mp4File::open(path).unwrap();
+    let [w, h] = [file.track().width, file.track().height];
+    assert!(decode_control_frames(&mut file, 1, w, h, 1).is_err());
+    assert!(decode_control_frames(&mut file, 1, w + 1, h, 64 << 20).is_err());
+    let bounded = decode_control_frames(&mut file, 1, w, h, 64 << 20).unwrap();
+    let mut ordinary = Mp4File::open(path).unwrap();
+    assert_eq!(bounded, decode_frames(&mut ordinary, 1).unwrap());
 }
