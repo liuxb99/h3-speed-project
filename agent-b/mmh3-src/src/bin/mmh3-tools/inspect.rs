@@ -18,6 +18,11 @@ struct TensorGroup {
 }
 
 pub(crate) fn run(arguments: &[String]) -> Result<(), Box<dyn Error>> {
+    if let [control, option, dit] = arguments
+        && option == "--controlnet-for"
+    {
+        return controlnet_pair(Path::new(control), Path::new(dit));
+    }
     let mut path = None;
     let mut list_all = false;
     for argument in arguments {
@@ -196,4 +201,37 @@ fn truncate(text: &str, limit: usize) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_owned(),
     }
+}
+
+/// Validate the actual checkpoint pair by reading header and small ConvRot descriptors only.
+/// Report logical file slices: this is not a GPU allocation or a measured runtime peak.
+fn controlnet_pair(control_path: &Path, dit_path: &Path) -> Result<(), Box<dyn Error>> {
+    use mmh3_core::{controlnet::PrunedControlNet, dit::config::DitConfig};
+    let dit_file = SafeTensors::open(dit_path)?;
+    let dit = DitConfig::of(&dit_file, "")?;
+    let control_file = SafeTensors::open(control_path)?;
+    let spec = PrunedControlNet::probe(&control_file, &dit)?;
+    let mut largest = 0;
+    let mut largest_index = 0;
+    for i in 0..spec.layers.len() {
+        let prefix = format!("control_blocks.{i}.");
+        let bytes: usize = control_file.tensors().iter()
+            .filter(|info| info.name.starts_with(&prefix))
+            .map(|info| info.byte_count())
+            .sum();
+        if bytes > largest {
+            largest_index = i;
+            largest = bytes;
+        }
+    }
+    let input: usize = control_file.tensors().iter()
+        .filter(|info| info.name.starts_with("control_proj_in."))
+        .map(|info| info.byte_count())
+        .sum();
+    println!("ControlNet checkpoint contract: PASS (header and quantization descriptors only; no model forward)");
+    println!("file_bytes={} hidden={} latent_channels={} control_input_channels={}",
+        control_file.file_size(), dit.hidden, dit.video_channels, spec.channels);
+    println!("injection_layers={:?} inpaint_post_norm={}", spec.layers, spec.inpaint_post_norm);
+    println!("control_input_file_bytes={input} largest_block={largest_index} largest_block_file_bytes={largest}");
+    Ok(())
 }
