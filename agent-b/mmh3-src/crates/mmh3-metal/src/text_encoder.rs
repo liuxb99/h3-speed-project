@@ -147,6 +147,15 @@ impl MetalTextEncoder {
             Err(error) if error.is_out_of_memory() => {}
             result => return result,
         }
+        Self::load_streaming(file, false)
+    }
+
+    /// A low-memory one-shot encoder that skips dense loading and streams one layer at a time.
+    pub fn load_bounded(file: &SafeTensors) -> Result<Self> {
+        Self::load_streaming(file, true)
+    }
+
+    fn load_streaming(file: &SafeTensors, bounded: bool) -> Result<Self> {
         let mut files = Files::default();
         let layers = layer_count(file);
         let concatenated = concatenations(layers);
@@ -201,7 +210,10 @@ impl MetalTextEncoder {
             &concatenated,
         )?;
         let order = give_up_order(units.len());
-        let stream = Stream::new("text encoder layers", files, units, order);
+        let mut stream = Stream::new("text encoder layers", files, units, order);
+        if bounded {
+            stream.serial_read_once();
+        }
         Self::from_weights(file, weights, Some(stream), embedding)
     }
 

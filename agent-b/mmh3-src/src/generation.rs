@@ -740,9 +740,14 @@ pub(crate) fn sample_video(
                         let path = option_path(options, "text-encoder", TEXT_ENCODER_FILE)?;
                         #[cfg(any(feature = "cuda", feature = "metal"))]
                         let file = SafeTensors::open(Path::new(&path))?;
-                        #[cfg(any(feature = "cuda", feature = "metal"))]
-                        #[allow(unused_mut)]
-                        let mut encoder = TextEncoder::load_fitting(&file)?;
+                        #[cfg(feature = "metal")]
+                        let mut encoder = if matches!(std::env::var("MMH3_METAL_BOUNDED_TE").as_deref(), Ok("1")) {
+                            TextEncoder::load_bounded(&file)?
+                        } else {
+                            TextEncoder::load_fitting(&file)?
+                        };
+                        #[cfg(feature = "cuda")]
+                        let encoder = TextEncoder::load_fitting(&file)?;
                         #[cfg(feature = "metal")]
                         encoder.set_precision(
                             crate::metal::default_linear_precision(),
