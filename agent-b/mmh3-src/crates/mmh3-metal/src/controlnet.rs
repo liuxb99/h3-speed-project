@@ -205,6 +205,46 @@ mod tests {
     use super::*;
     use crate::Device;
 
+    /// Explicitly selected real files only. No DiT forward, no VAE or full control blocks.
+    #[test]
+    #[ignore = "requires existing matching control/DiT checkpoints and isolated Metal budget"]
+    fn real_checkpoint_input_projection_within_small_budget() {
+        let chosen = |name| {
+            let path = std::env::var_os(name).expect("pass a verified fixture path");
+            SafeTensors::open(std::path::Path::new(&path)).unwrap()
+        };
+        let dit = DitConfig::of(&chosen("MMH3_PROBE_DIT"), "").unwrap();
+        let file = chosen("MMH3_PROBE_CONTROLNET");
+        let header = PrunedControlNet::probe(&file, &dit).unwrap();
+        let bytes = |name| file.get(name).unwrap().byte_count();
+        let selected_file_bytes = bytes("control_proj_in.weight") + bytes("control_proj_in.bias");
+        assert!(selected_file_bytes <= 4 * 1024 * 1024, "not a small projection fixture");
+        let [rss_before, phys_before, swap_before, pressure_before] = crate::host_memory();
+        assert_eq!(pressure_before, Some(1));
+        assert!(swap_before.is_some_and(|swap| swap < 25 * (1 << 30)));
+        assert!(crate::physical_free_bytes().is_some_and(|free| free >= 24 * (1 << 30)));
+        crate::set_allocation_limit(64 * 1024 * 1024);
+        let device = Device::shared().unwrap();
+        let (metal_before, _, _) = device.release_idle().unwrap();
+        let projection = ControlInputProjection::load(&device, &file, &dit).unwrap();
+        let shape = [dit.video_channels, 1, 2, 2];
+        let pixels = Tensor::new(shape.to_vec(), vec![0.; dit.video_patch_features()]);
+        let actual = projection.encode(&pixels, shape).unwrap().to_f32().unwrap();
+        let expected = projection.bias.to_f32().unwrap();
+        assert_eq!(actual, expected);
+        assert!(actual.iter().all(|v| v.is_finite()));
+        let metal_peak_total = device.stats().peak_allocated_bytes;
+        let [rss_after, phys_after, swap_after, pressure_after] = crate::host_memory();
+        assert_eq!(pressure_after, Some(1));
+        drop(projection);
+        let (_, idle_released, metal_after) = device.release_idle().unwrap();
+        crate::set_allocation_limit(0);
+        println!(
+            "ControlNet true projection input bytes={selected_file_bytes}; layers={};              RSS {rss_before:?}->{rss_after:?}; physical {phys_before:?}->{phys_after:?};              Metal before={metal_before} peak_total={metal_peak_total} retained={metal_after} released={idle_released};              swap {swap_before:?}->{swap_after:?}; pressure {pressure_before:?}->{pressure_after:?}",
+            header.layers.len(),
+        );
+    }
+
     #[test]
     fn two_native_projections_use_the_same_packed_rows() {
         let d = Device::new().unwrap();
