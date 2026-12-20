@@ -779,3 +779,75 @@ fn follows_the_cpu_reference_with_a_head_per_step_and_no_audio() {
     inputs.audio = Tensor::new(vec![0, 2, 0], Vec::new());
     assert!(dit.forward(&inputs, &[], None).is_ok());
 }
+
+#[test]
+fn pruned_pose_reaches_native_dense_dit_without_changing_baseline() {
+    use mmh3_core::safetensors::write_f32;
+    use mmh3_metal::controlnet::PreparedControl;
+
+    let file = SafeTensors::open(Path::new(FIXTURE)).unwrap();
+    let dit = MetalDit::load(&file, "weight.").unwrap();
+    let c = dit.config();
+    let inputs = DitInputs {
+        video: unbatched(tensor(&file, "input.video")),
+        audio: unbatched(tensor(&file, "input.audio")),
+        context: unbatched(tensor(&file, "input.context")),
+        context_modalities: Vec::new(),
+        keyframes: Vec::new(),
+        references: Vec::new(),
+        sigma: tensor(&file, "input.timestep").data[0] / 1000.0,
+        shift_video: metadata_number(&file, "shift_video"),
+        shift_audio: metadata_number(&file, "shift_audio"),
+    };
+    let mut entries = Vec::<(String, Tensor)>::new();
+    for info in file.tensors() {
+        if let Some(name) = info.name.strip_prefix("weight.blocks.0.") {
+            entries.push((format!("control_blocks.0.{name}"), Tensor::load(&file, info).unwrap()));
+        }
+    }
+    for name in ["before_proj", "after_proj"] {
+        let mut identity = vec![0.; c.hidden * c.hidden];
+        for i in 0..c.hidden {
+            identity[i * c.hidden + i] = 1.;
+        }
+        entries.push((format!("control_blocks.0.{name}.weight"), Tensor::new(vec![c.hidden, c.hidden], identity)));
+        entries.push((format!("control_blocks.0.{name}.bias"), Tensor::new(vec![c.hidden], vec![0.; c.hidden])));
+    }
+    let mut input_projection = tensor(&file, "weight.video_patch_proj.weight");
+    let cols = input_projection.shape[1];
+    // Sentinel tail would swamp the projected result if the loader selected the wrong columns.
+    input_projection.data = input_projection.data.chunks_exact(cols)
+        .flat_map(|row| row.iter().copied().chain([2345.0; 4])).collect();
+    input_projection.shape[1] += 4;
+    entries.push(("control_proj_in.weight".into(), input_projection));
+    entries.push(("control_proj_in.bias".into(), tensor(&file, "weight.video_patch_proj.bias")));
+    let spec = entries.iter().map(|(n, t)| (n.as_str(), t.shape.as_slice(), t.data.as_slice())).collect::<Vec<_>>();
+    let dir = std::env::temp_dir().join(format!("mmh3-tiny-control-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("pruned-control.safetensors");
+    write_f32(&path, &spec, &[("control_blocks_places", "[0]")]).unwrap();
+    let shape = inputs.video.shape.clone().try_into().unwrap();
+    let context = dit.prepare_text(&inputs.context).unwrap();
+    let base = context.forward(&inputs, &[], None).unwrap();
+    let make = |latent, strength, start, end, max_bytes| {
+        PreparedControl::load(SafeTensors::open(&path).unwrap(), c, latent, shape,
+            [strength, start, end], max_bytes)
+    };
+    assert!(make(&inputs.video, 1., 0., 1., 1).is_err());
+    let zero = make(&inputs.video, 0., 0., 1., 16 * 1024 * 1024).unwrap();
+    let inactive = context.forward_controlled(&inputs, &zero).unwrap();
+    assert_eq!(inactive.video, base.video);
+    assert_eq!(inactive.audio, base.audio);
+    let active = make(&inputs.video, 0.5, 0., 1., 16 * 1024 * 1024).unwrap();
+    let out = context.forward_controlled(&inputs, &active).unwrap();
+    assert!(out.video.iter().all(|x| x.is_finite() && x.abs() < 1e3));
+    assert_ne!(out.video, base.video);
+    let mut inverted = inputs.video.clone();
+    inverted.data.iter_mut().for_each(|v| *v = -*v);
+    let different = make(&inverted, 0.5, 0., 1., 16 * 1024 * 1024).unwrap();
+    let other = context.forward_controlled(&inputs, &different).unwrap();
+    assert_ne!(other.video, out.video);
+    let restored = context.forward(&inputs, &[], None).unwrap();
+    assert_eq!(restored.video, base.video);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -64,6 +64,7 @@ impl PrunedControlNet {
             let base = format!("control_blocks.{i}");
             for (suffix, shape, quant) in [
                 ("adaln_proj.linear.weight", vec![18 * h, dit.adaln_rank], false),
+                ("adaln_proj.linear.bias", vec![18 * h], false),
                 ("after_proj.weight", vec![h, h], false),
                 ("after_proj.bias", vec![h], false),
                 ("attn.qkv_proj.weight", vec![3 * dit.inner(), h], true),
@@ -75,7 +76,20 @@ impl PrunedControlNet {
                 ("norm1.weight", vec![h], false),
                 ("norm2.weight", vec![h], false),
             ] {
-                check(&format!("{base}.{suffix}"), &shape, quant)?;
+                let name = format!("{base}.{suffix}");
+                check(&name, &shape, quant)?;
+                if get(&name)?.dtype == DType::I8 {
+                    let linear = name.trim_end_matches(".weight");
+                    let metadata = get(&format!("{linear}.comfy_quant"))?;
+                    if metadata.dtype != DType::U8 || !shape[1].is_multiple_of(256) {
+                        return Err(format!("{linear}: invalid INT8 ConvRot metadata or group size"));
+                    }
+                    crate::safetensors::check_int8_convrot(linear, file.data(metadata))?;
+                    let scale = get(&format!("{linear}.weight_scale"))?;
+                    if scale.dtype != DType::F32 || scale.element_count() != shape[0] {
+                        return Err(format!("{linear}: missing per-output FP32 INT8 scales"));
+                    }
+                }
             }
         }
         check("control_blocks.0.before_proj.weight", &[h, h], false)?;
@@ -103,6 +117,7 @@ mod tests {
         for i in 0..2 {
             for (name, shape) in [
                 ("adaln_proj.linear.weight", vec![36, 2]), ("after_proj.weight", vec![2, 2]),
+                ("adaln_proj.linear.bias", vec![36]),
                 ("after_proj.bias", vec![2]), ("attn.qkv_proj.weight", vec![6, 2]),
                 ("attn.out_proj.weight", vec![2, 2]), ("attn.q_norm.weight", vec![2]),
                 ("attn.k_norm.weight", vec![2]), ("mlp.fc1.weight", vec![6, 2]),
@@ -129,4 +144,106 @@ mod tests {
         assert!(PrunedControlNet::probe(&SafeTensors::open(&path).unwrap(), &dit).unwrap_err().contains("norm2"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+
+/// Content address for the native Metal VAE's normalized mean output. Use SHA-256 of the
+/// immutable bytes actually passed to the decoder and VAE loader. This namespace intentionally
+/// cannot hit ODA CUDA or an eventual Metal INT8 encoder entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetalPoseCacheKey {
+    pose_sha256: String,
+    vae_sha256: String,
+    pixel_grid: [usize; 4], // [frames, height, width, fps]
+    latent_grid: [usize; 4], // [channels, frames, height, width]
+}
+
+impl MetalPoseCacheKey {
+    pub fn new(
+        pose_sha256: &str,
+        vae_sha256: &str,
+        pixel_grid: [usize; 4],
+        latent_grid: [usize; 4],
+    ) -> Result<Self, String> {
+        let digest = |value: &str| {
+            (value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+                .then(|| value.to_ascii_lowercase())
+                .ok_or("a Pose cache digest must be SHA-256 hex")
+        };
+        let [f, h, w, fps] = pixel_grid;
+        let [c, t, lh, lw] = latent_grid;
+        if f < 5 || !((f - 5).is_multiple_of(17)) || fps == 0 || c == 0 || h == 0 || w == 0
+            || !h.is_multiple_of(32) || !w.is_multiple_of(32)
+            || lh != h / 16 || lw != w / 16 || t != f.div_ceil(17) * 5 - 3
+        {
+            return Err("Pose cache requires aligned video and latent grids".into());
+        }
+        Ok(Self { pose_sha256: digest(pose_sha256)?, vae_sha256: digest(vae_sha256)?, pixel_grid, latent_grid })
+    }
+
+    pub fn cache_key(&self) -> String {
+        let [f, h, w, fps] = self.pixel_grid;
+        let [c, t, lh, lw] = self.latent_grid;
+        format!("metal-vt-exact-cfr-rgb-fp16-mean-v1-{}-{}-{f}x{h}x{w}@{fps}-{c}x{t}x{lh}x{lw}",
+            self.pose_sha256, self.vae_sha256)
+    }
+
+    /// Read only an entry whose complete cache key and FP32 normalized grid match. A partial,
+    /// foreign or corrupt entry must not be interpreted as a valid Pose latent.
+    pub fn read(&self, file: &SafeTensors) -> Result<crate::tensor::Tensor, String> {
+        let key = self.cache_key();
+        if !file.metadata().iter().any(|(k, v)| k == "pose_latent_key" && v == &key) {
+            return Err("Pose latent cache is incompatible".into());
+        }
+        let info = file.get("pose_latent").ok_or("Pose latent is missing")?;
+        if info.dtype != DType::F32 || info.shape != self.latent_grid {
+            return Err("Pose latent cache has the wrong dtype or shape".into());
+        }
+        let latent = crate::tensor::Tensor::load(file, info)?;
+        self.validate(&latent)?;
+        Ok(latent)
+    }
+
+    fn validate(&self, latent: &crate::tensor::Tensor) -> Result<(), String> {
+        if latent.shape != self.latent_grid || self.latent_grid.iter().try_fold(1usize, |n, &v| n.checked_mul(v)) != Some(latent.data.len())
+            || latent.data.iter().any(|v| !v.is_finite()) {
+            return Err("cannot cache a nonfinite or mismatched Pose latent".into());
+        }
+        Ok(())
+    }
+
+    /// Write a caller-owned temporary file using mmh3's native format. After a successful write
+    /// and sync, the caller can atomically publish it in its controlled cache directory.
+    pub fn write_temporary(&self, path: &std::path::Path, latent: &crate::tensor::Tensor) -> Result<(), String> {
+        self.validate(latent)?;
+        crate::safetensors::write_f32(
+            path, &[("pose_latent", &self.latent_grid, &latent.data)],
+            &[("pose_latent_key", &self.cache_key())],
+        ).map_err(|e| e.to_string())?;
+        std::fs::File::open(path).and_then(|file| file.sync_all()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn metal_pose_cache_strict_resume() {
+    let pose = "a".repeat(64);
+    let vae = "b".repeat(64);
+    let p = [5, 32, 32, 24];
+    let l = [1, 2, 2, 2];
+    let key = MetalPoseCacheKey::new(&pose, &vae, p, l).unwrap();
+    let dir = std::env::temp_dir().join(format!("mmh3-pose-cache-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("pose.safetensors");
+    let latent = crate::tensor::Tensor::new(l.to_vec(), (0..8).map(|i| i as f32).collect());
+    key.write_temporary(&path, &latent).unwrap();
+    let file = SafeTensors::open(&path).unwrap();
+    assert_eq!(key.read(&file).unwrap(), latent);
+    let different = MetalPoseCacheKey::new(&vae, &pose, p, l).unwrap();
+    assert!(different.read(&file).is_err());
+    let other = MetalPoseCacheKey::new(&pose, &vae, [5, 32, 32, 30], l).unwrap();
+    assert!(other.read(&file).is_err());
+    let mut invalid = latent;
+    invalid.data[0] = f32::NAN;
+    assert!(key.write_temporary(&path, &invalid).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }

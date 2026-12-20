@@ -211,7 +211,20 @@ impl PreparedText<'_> {
         self.check_context(inputs)?;
         let (output, _) = self
             .model
-            .forward_inner(inputs, capture, sparse, &self.text, None, false)?;
+            .forward_inner(inputs, capture, sparse, &self.text, None, false, None)?;
+        Ok(output)
+    }
+
+    /// Experimental dense native ControlNet path. No sparse/sharded/ref-cache equivalence is
+    /// assumed. The projected clip can be reused across steps, but block states never are.
+    pub fn forward_controlled(
+        &self,
+        inputs: &DitInputs,
+        control: &crate::controlnet::PreparedControl,
+    ) -> Result<DitOutput> {
+        self.check_context(inputs)?;
+        let (output, _) = self.model
+            .forward_inner(inputs, &[], None, &self.text, None, false, Some(control))?;
         Ok(output)
     }
 
@@ -224,7 +237,7 @@ impl PreparedText<'_> {
         self.check_context(inputs)?;
         let (output, features) =
             self.model
-                .forward_inner(inputs, &[], sparse, &self.text, None, true)?;
+                .forward_inner(inputs, &[], sparse, &self.text, None, true, None)?;
         Ok((output, features.expect("a DWD step returns video features")))
     }
 
@@ -616,17 +629,25 @@ impl MetalDit {
         angles: Option<&Array>,
         sparse: Option<BlockSparse>,
     ) -> Result<Array> {
+        self.attention_with(&self.weights, project, prefix, angles, sparse)
+            }
+
+            fn attention_with(
+                &self, weights: &Weights, project: &dyn Fn(&str) -> Result<Array>,
+                prefix: &str, angles: Option<&Array>, sparse: Option<BlockSparse>,
+            ) -> Result<Array> {
+                let name = |suffix: &str| if prefix.is_empty() { suffix.to_owned() } else { format!("{prefix}.{suffix}") };
         let c = &self.config;
         let qkv =
-            profile::measure_synced(self.device(), &profile::ATT_QKV, || project(&format!("{prefix}.attn.qkv_proj")))?;
+            profile::measure_synced(self.device(), &profile::ATT_QKV, || project(&name("attn.qkv_proj")))?;
         let norm = |name: &str| -> Result<Array> {
-            let name = format!("{prefix}.attn.{name}_norm");
-            if self.weights.contains(&format!("{name}.bias")) {
+            let name = if prefix.is_empty() { format!("attn.{name}_norm") } else { format!("{prefix}.attn.{name}_norm") };
+            if weights.contains(&format!("{name}.bias")) {
                 return Err(Error::new(format!("{name}: expected an RMS norm")));
             }
-            self.weights.vector(&format!("{name}.weight"))
+            weights.vector(&format!("{name}.weight"))
         };
-        let half = attends_in_half(self.device(), self.weights.attention_precision, c.head_dim);
+        let half = attends_in_half(self.device(), weights.attention_precision, c.head_dim);
         let inputs = profile::measure_synced(self.device(), &profile::ATT_INPUTS, || {
             qkv.attention_inputs(
                 c.heads,
@@ -635,14 +656,14 @@ impl MetalDit {
                 angles,
                 half,
                 false,
-                half && self.weights.attention_precision == AttentionPrecision::Int8
+                half && weights.attention_precision == AttentionPrecision::Int8
                     && c.head_dim == 128,
             )
         })?;
         let attended = profile::measure_synced(self.device(), &profile::ATT_CORE, || match sparse {
             Some(BlockSparse::Pass(sparse)) => {
-                let gate = format!("{prefix}.attn.to_gate_compress");
-                let gate = (sparse.is_vsa() && self.weights.contains(&format!("{gate}.weight")))
+                let gate = name("attn.to_gate_compress");
+                let gate = (sparse.is_vsa() && weights.contains(&format!("{gate}.weight")))
                     .then(|| project(&gate))
                     .transpose()?;
                 sparse.attend(&inputs, gate.as_ref())
@@ -651,8 +672,8 @@ impl MetalDit {
             None => inputs.attend(),
         })?;
         profile::measure_synced(self.device(), &profile::ATT_OUT, || {
-            self.weights
-                .linear(&attended, &format!("{prefix}.attn.out_proj"))
+            weights
+                .linear(&attended, &name("attn.out_proj"))
         })
     }
 
@@ -1003,7 +1024,7 @@ impl MetalDit {
     ) -> Result<DitOutput> {
         let prepared = self.prepare_text(&inputs.context)?;
         let (mut output, _) =
-            self.forward_inner(inputs, capture, sparse, &prepared.text, None, false)?;
+            self.forward_inner(inputs, capture, sparse, &prepared.text, None, false, None)?;
         output.text_states = prepared.text.to_f32()?;
         Ok(output)
     }
@@ -1021,7 +1042,7 @@ impl MetalDit {
         let prepared = self.prepare_text(&inputs.context)?;
         let rows = context.shard.own_tokens();
         let (out, _) =
-            self.forward_inner(inputs, &[], sparse, &prepared.text, Some(context), false)?;
+            self.forward_inner(inputs, &[], sparse, &prepared.text, Some(context), false, None)?;
         Ok(VelocityRows {
             rows,
             video: out.video,
@@ -1057,6 +1078,7 @@ impl MetalDit {
         text: &Array,
         mut shard: Option<&mut ShardContext>,
         dwd: bool,
+        control: Option<&crate::controlnet::PreparedControl>,
     ) -> Result<(DitOutput, Option<DwdFeatures>)> {
         let c = &self.config;
         let profiling = profile::enabled();
@@ -1087,6 +1109,17 @@ impl MetalDit {
 
         let w = &self.weights;
         let width = c.hidden;
+        if let Some(control) = control {
+            if control.config != *c || control.target.as_slice() != inputs.video.shape
+                || sparse.is_some() || shard.is_some() || dwd
+            {
+                return Err(Error::new("ControlNet requires matching local dense DiT and latent".into()));
+            }
+        }
+        let active_control = control.and_then(|control| {
+            let strength = control.strength_at(inputs.sigma, inputs.shift_video);
+            (strength != 0.).then_some((control, strength))
+        });
         if dwd
             && (width != mmh3_core::dwd::INPUT
                 || w.shape("dwd_norm_out.linear.weight")? != [2 * width, c.adaln_rank]
@@ -1279,6 +1312,11 @@ impl MetalDit {
             a.reshape(values / (chunks * width), chunks * width)
         };
 
+        let segments = layout.segments.iter().copied().filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        let mut branch = active_control.map(|(control, _)| {
+            crate::controlnet::begin(&hidden, &segments, &control.projected,
+                &control.input_bias, &control.before_weight, &control.before_bias)
+        }).transpose()?;
         let mut stream = self.stream.as_ref().map(RefCell::borrow_mut);
         if let Some(stream) = &mut stream {
             stream.settle(w, self.work_bytes(layout.len()))?;
@@ -1388,6 +1426,33 @@ impl MetalDit {
             }
             if let Some(pass) = &mut pass {
                 pass.leave(refiner + layer);
+            }
+
+            if let Some((control, strength)) = active_control {
+                if let Ok(index) = control.header.layers.binary_search(&layer) {
+                    if let Some((delta, gates)) = pending.take() {
+                        hidden = hidden.add_gated(&delta, &gates, &rows, 5)?;
+                    }
+                    let cw = control.load_block(index)?;
+                    let current = branch.take().ok_or_else(|| Error::new("missing ControlNet branch".into()))?;
+                    let m = cw.linear(&time, "adaln_proj.linear")?;
+                    let m = m.reshape(m.len() / (6 * width), 6 * width)?;
+                    let norm = cw.norm_modulate(&current, "norm1", c.norm_eps, (&m, &rows), 0, 1)?;
+                    let attended = self.attention_with(&cw, &|name| cw.linear(&norm, name),
+                        "", Some(&angles), None)?;
+                    let current = current.add_gated(&attended, &m, &rows, 2)?;
+                    let norm = cw.norm_modulate(&current, "norm2", c.norm_eps, (&m, &rows), 3, 4)?;
+                    let expanded = cw.linear(&norm, "mlp.fc1")?;
+                    let mlp = cw.linear_gated(&expanded, "mlp.fc2")?;
+                    let current = current.add_gated(&mlp, &m, &rows, 5)?;
+                    // The normal projection includes the after_proj bias.
+                    let skip = cw.linear(&current, "after_proj")?;
+                    let zero_bias = Array::zeros(d, 1, width)?;
+                    hidden = crate::controlnet::add_projected_skip(&hidden, &skip, &zero_bias, &segments, strength)?;
+                    branch = Some(current);
+                    // Drain before advancing to the next streamed branch block, analogous to a one-slot stream.
+                    d.synchronize()?;
+                }
             }
 
             if capture.contains(&layer) {

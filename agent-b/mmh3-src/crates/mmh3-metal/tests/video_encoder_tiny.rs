@@ -107,3 +107,29 @@ fn matches_comfyui_golden_picture() {
         &tensor(&file, "output.picture_latent"),
     );
 }
+
+#[test]
+fn control_canvas_is_normalized_mean_without_reference_noise() {
+    if !has_matrix_units() {
+        return;
+    }
+    let file = SafeTensors::open(Path::new(FIXTURE)).unwrap();
+    let original = tensor(&file, "input.pixels");
+    // The golden fixture may use an irregular clip tail; restrict this path to a legal 5-frame
+    // generation prefix, still using the real VAE fixture's input tensor.
+    let [_, h, w, 3] = original.shape[..] else { panic!("fixture RGB shape") };
+    let clip = Tensor::new(vec![5, 32, 32, 3], (0..5).flat_map(|t| {
+        let data = &original.data;
+        (0..32).flat_map(move |y| {
+            let from = (t * h + y) * w * 3;
+            data[from..from + 32 * 3].iter().copied()
+        })
+    }).collect());
+    let encoder = MetalVideoEncoder::load(&file, Temporal::Clip, TILE_SIZE, TILE_OVERLAP_MIN).unwrap();
+    let pose = mmh3_metal::video_encoder::encode_control_canvas(&encoder, &clip).unwrap();
+    let raw = encoder.encode_clip(&clip).unwrap().mean_latent();
+    assert_eq!(pose, raw);
+    let mut bad = clip;
+    bad.data[0] = f32::NAN;
+    assert!(mmh3_metal::video_encoder::encode_control_canvas(&encoder, &bad).is_err());
+}
