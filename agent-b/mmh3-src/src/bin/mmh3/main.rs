@@ -21,7 +21,7 @@ const USAGE: &str = "usage:
 
 Experimental Metal Pose (local dense only, safety guard mandatory):
   --pose-control FILE --pose-controlnet FILE --pose-rgb-budget-mib N --pose-block-budget-mib N
-  [--pose-strength X] [--pose-start X] [--pose-end X] --attention dense --vram-budget GB
+  [--pose-strength X] [--pose-start X] [--pose-end X] [--pose-cache-dir DIR] --attention dense --vram-budget GB
 
 Metal linear precision: int8 (MPP, default on macOS 26), fp16 (MPP), mps-fp16 (default before macOS 26), or fp32.
 Metal attention precision: fp16 (MPP, default on macOS 26) or fp32.

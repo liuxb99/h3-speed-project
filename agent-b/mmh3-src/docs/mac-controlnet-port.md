@@ -52,3 +52,8 @@ mmh3 generate --pose-control POSE_1344x768_124f_24fps.mp4 \
 合流 CLI 真機負向測試：以 4,531,220,608 B **空白稀疏佔位檔**檢查尚未讀任何模型時的 preflight，`physical_free_bytes=26,566,688,768`、`required=38,890,958,976`、Darwin pressure 1，exit 1、無 MP4。不把空檔當權重。真正權重另以既有 `mmh3-tools inspect <union> --controlnet-for <dit>` 唯讀驗證結構，可報最大 block 檔內位元組，但不分配重模型。以實本 DiT 當不合規 ControlNet 候選時，工具確實拒絕 `missing control_proj_in.weight`。
 
 在實際逐層載入，RTX 來源模型既有權重不改；Metal 為每層配置一個 page-aligned Region，先驗**對齊後**長度及 F_NOCACHE、每層完成 GPU fence 才放手。原生微型 DiT 10/10 含控制分支通過，另以 4-byte fixture 證實預算 4-byte 拒絕、整 page 才接納。這證明受控讀取與流程，不證明真實模型全片圖像或全機峰值。
+## 第四 checkpoint：選用原生 Pose latent 快取
+
+`--pose-cache-dir EXISTING_DIR` 選用（預設不開）。實際計算 Pose 與 VAE 檔 SHA256，不信任 CLI 輸入雜湊。沿用 macOS CryptoKit 256 KiB F_NOCACHE 讀取，避免為雜湊載入整份模型；讀取、解碼/編碼與重用前後核對檔身分、大小及修改/更動時間，變更則拒絕。使用既有 Safetensors，寫入當地獨立 0700 暫存目錄並 sync，再用 hard-link 原子發布，同 key 不覆寫。任何外來 metadata/shape/dtype、NaN、異常文件或變更均失敗關閉，不利用不可信資料填空。快取命中只跳過 Pose video decode/FP16 VAE encode，仍每個去噪步正常投影/注入 ControlNet。分開記錄 fingerprint、decode、VAE、cache hit。
+
+CPU 路徑兩測試通過：原生已知 SHA-256 對照、來源變更拒絕，與重覆發布不覆寫、暫存清理。實際長素材冷啟／快取命中耗時、跨請求同畫質尚未量測；Native VAE FP16 不等於 ODA 的 Pose INT8 加速。
