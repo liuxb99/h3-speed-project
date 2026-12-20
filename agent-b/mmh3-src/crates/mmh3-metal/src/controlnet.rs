@@ -218,11 +218,15 @@ mod tests {
         let header = PrunedControlNet::probe(&file, &dit).unwrap();
         let bytes = |name| file.get(name).unwrap().byte_count();
         let selected_file_bytes = bytes("control_proj_in.weight") + bytes("control_proj_in.bias");
-        assert!(selected_file_bytes <= 4 * 1024 * 1024, "not a small projection fixture");
+        assert!(selected_file_bytes <= 5 * 1024 * 1024, "not a small projection fixture");
         let [rss_before, phys_before, swap_before, pressure_before] = crate::host_memory();
         assert_eq!(pressure_before, Some(1));
         assert!(swap_before.is_some_and(|swap| swap < 25 * (1 << 30)));
-        assert!(crate::physical_free_bytes().is_some_and(|free| free >= 24 * (1 << 30)));
+        let free = crate::physical_free_bytes();
+        assert!(
+            free.is_some_and(|free| free >= 24 * (1 << 30)),
+            "BLOCKED_SAFETY before any Metal device or weight payload: physical_free_bytes={free:?}, required=25769803776"
+        );
         crate::set_allocation_limit(64 * 1024 * 1024);
         let device = Device::shared().unwrap();
         let (metal_before, _, _) = device.release_idle().unwrap();

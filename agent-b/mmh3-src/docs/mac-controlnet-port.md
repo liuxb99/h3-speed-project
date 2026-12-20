@@ -57,3 +57,11 @@ mmh3 generate --pose-control POSE_1344x768_124f_24fps.mp4 \
 `--pose-cache-dir EXISTING_DIR` 選用（預設不開）。實際計算 Pose 與 VAE 檔 SHA256，不信任 CLI 輸入雜湊。沿用 macOS CryptoKit 256 KiB F_NOCACHE 讀取，避免為雜湊載入整份模型；讀取、解碼/編碼與重用前後核對檔身分、大小及修改/更動時間，變更則拒絕。使用既有 Safetensors，寫入當地獨立 0700 暫存目錄並 sync，再用 hard-link 原子發布，同 key 不覆寫。任何外來 metadata/shape/dtype、NaN、異常文件或變更均失敗關閉，不利用不可信資料填空。快取命中只跳過 Pose video decode/FP16 VAE encode，仍每個去噪步正常投影/注入 ControlNet。分開記錄 fingerprint、decode、VAE、cache hit。
 
 CPU 路徑兩測試通過：原生已知 SHA-256 對照、來源變更拒絕，與重覆發布不覆寫、暫存清理。實際長素材冷啟／快取命中耗時、跨請求同畫質尚未量測；Native VAE FP16 不等於 ODA 的 Pose INT8 加速。
+
+## 實檔收件與硬閘結果
+
+O87 私網單次原檔傳送成功；Mac 端僅取授權檔名，串流雜湊並核對 **4,531,220,608 B**、SHA256 **890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612**。研究目錄隔離保存，未裝到現役模型路徑。原生 mmh3-tools inspect 對實機 DiT 驗證 PASS：hidden 5376、video latent 24 channels、control input 49 channels、10 個注入層 [0,5,10,15,20,25,30,35,40,45]，inpaint_post_norm=true；投影＋bias 4,236,288 B，最大第 0 block 504,728,352 B 原始檔內 bytes，非 GPU 峰值。
+
+**小型 input projection：BLOCKED_SAFETY，未進入 Metal Device。** 只准已驗 4.04 MiB 投影子集，檔內上限 5 MiB、程序限額 64 MiB。一次呼叫前 Strata 4/4 閒置、既有 governor ALLOW，swap 22.35 GiB、壓力正常，但 physical free 13.43 GiB 低於既有 24 GiB 硬閘，Rust 停在取得 Device／配置前。未讀取投影權重 payload，未執行真實投影、完整影片或重試，不能視為品質 PASS 或 FAIL。後驗 Strata healthy/loaded 且 4 槽全閒；沒有 purge、停止程序或改動服務。
+
+觀測上，在收件／雜湊前後 governor 剩餘 free 約 27.5→13.34 GiB、inactive 參考 47.61→59.49 GiB、compressed 1.72 GiB 和 swap 22.35 GiB 不變；後測 file-backed 約 52.36 GiB、系統壓力 free 指標 94%。分布支持有大量可回收頁，不證明 14 GiB 差都由該檔造成。這也不是物理 start gate 的替代數字；讓 OS 自然回收，唯讀觀察，待另行協調才重驗。
