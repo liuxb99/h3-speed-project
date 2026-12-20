@@ -130,6 +130,8 @@ unsafe extern "C" {
     fn mmh3_metal_destroy(context: *mut c_void);
     fn mmh3_metal_name(context: *mut c_void) -> *const c_char;
     fn mmh3_metal_synchronize(context: *mut c_void) -> i32;
+    fn mmh3_metal_release_idle(context: *mut c_void, output: *mut u64) -> i32;
+    fn mmh3_metal_host_memory(output: *mut u64);
     fn mmh3_metal_alloc(context: *mut c_void, bytes: usize, data: *const c_void) -> *mut c_void;
     fn mmh3_metal_wrap(
         context: *mut c_void,
@@ -208,6 +210,15 @@ pub fn free_bytes() -> Result<usize> {
         0 => free,
         limit => free.min(limit.saturating_sub(ALLOCATED.load(Ordering::Relaxed))),
     })
+}
+
+/// Current RSS, physical footprint, system swap used, and Darwin pressure level.
+/// Missing counters are None, not zero. These readings are not an admission decision.
+pub fn host_memory() -> [Option<u64>; 4] {
+    let mut values = [u64::MAX; 4];
+    // SAFETY: the native function writes exactly four counters and retains no pointer.
+    unsafe { mmh3_metal_host_memory(values.as_mut_ptr()) };
+    values.map(|value| (value != u64::MAX).then_some(value))
 }
 
 /// Bytes in live allocations and reservations for allocations in progress in this process.
@@ -349,6 +360,15 @@ impl Device {
     pub fn synchronize(&self) -> Result<()> {
         // SAFETY: this thread owns the live context and all work is submitted to its queue.
         check(unsafe { mmh3_metal_synchronize(self.0.0.as_ptr()) })
+    }
+
+    /// Fence GPU work and release only idle allocations in this context's reusable pool.
+    /// Returns (Metal allocated before, pooled bytes released, Metal allocated after).
+    pub fn release_idle(&self) -> Result<(u64, u64, u64)> {
+        let mut values = [0; 3];
+        // SAFETY: the native function writes exactly three counters and retains no pointer.
+        check(unsafe { mmh3_metal_release_idle(self.0.0.as_ptr(), values.as_mut_ptr()) })?;
+        Ok((values[0], values[1], values[2]))
     }
 
     /// The device this process computes on, made on the first ask and kept.

@@ -841,6 +841,10 @@ pub(crate) fn sample_video(
     // encode in between, so that a DiT that does not fit keeps back what they leave free.
     let (context, context_modalities) =
         encode_context().map_err(|error| -> Box<dyn Error> { error.into() })?;
+    #[cfg(feature = "metal")]
+    if options.contains_key("out") {
+        crate::metal::phase_memory("after_text")?;
+    }
     if options.contains_key("context") && !prompt_references.is_empty() {
         return Err("keyframes and references need a prompt, not --context".into());
     }

@@ -83,7 +83,11 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         };
         crate::output::prepare(ffmpeg_arguments, spec, &video_path)
     })?;
+    #[cfg(feature = "metal")]
+    crate::metal::phase_memory("before_sample")?;
     let (video, audio) = sample_video(&options, &settings)?;
+    #[cfg(feature = "metal")]
+    crate::metal::phase_memory("after_sample")?;
 
     // The audio goes to a worker on a connection of its own, since a worker finishes its share of
     // the video before this machine finishes blending its own and is idle until then.
@@ -123,6 +127,8 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
             crate::models::save_algorithm_cache();
         }
     }
+    #[cfg(feature = "metal")]
+    crate::metal::phase_memory("after_video")?;
     let started = Instant::now();
     #[cfg(feature = "cuda")]
     let remote_waveform = remote_audio.take()?;

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Metal
 import MetalPerformanceShaders
@@ -471,6 +472,49 @@ func metalSynchronize(_ pointer: UnsafeMutableRawPointer) -> Int32 {
             }
         }
     }
+}
+
+// Fence before returning pooled buffers to Metal. Live buffers are never reclaimed.
+@_cdecl("mmh3_metal_release_idle")
+func metalReleaseIdle(_ pointer: UnsafeMutableRawPointer, _ out: UnsafeMutablePointer<UInt64>) -> Int32 {
+    autoreleasepool {
+        locked(pointer) { ctx in
+            do {
+                try ctx.synchronize()
+                out[0] = UInt64(ctx.device.currentAllocatedSize)
+                out[1] = UInt64(ctx.pooledBytes)
+                ctx.reusable.removeAll(keepingCapacity: false)
+                ctx.pooledBytes = 0
+                out[2] = UInt64(ctx.device.currentAllocatedSize)
+                return 0
+            } catch {
+                return fail(error)
+            }
+        }
+    }
+}
+
+// Returns independent process and system counters; unavailable values are not zero.
+@_cdecl("mmh3_metal_host_memory")
+func metalHostMemory(_ out: UnsafeMutablePointer<UInt64>) {
+    var vm = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let rc = withUnsafeMutablePointer(to: &vm) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    out[0] = rc == KERN_SUCCESS ? vm.resident_size : UInt64.max
+    out[1] = rc == KERN_SUCCESS ? vm.phys_footprint : UInt64.max
+
+    var swap = xsw_usage()
+    var swapLength = MemoryLayout<xsw_usage>.size
+    out[2] = sysctlbyname("vm.swapusage", &swap, &swapLength, nil, 0) == 0 ? swap.xsu_used : UInt64.max
+
+    var pressure: UInt32 = 0
+    var pressureLength = MemoryLayout<UInt32>.size
+    out[3] = sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &pressureLength, nil, 0) == 0
+        ? UInt64(pressure) : UInt64.max
 }
 
 /// What one process may fill of this device and what it has filled, which is what a caller asking

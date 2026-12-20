@@ -18,3 +18,9 @@
 以 [TELA 0.5.20 Pose CUDA baseline](https://github.com/liuxb99/tela/commit/181e218e45b15e0d383b516f39f5855f22948f0a) 為移植真值：`native/src/models/h3/pipeline/encode.cpp:337–350` 是控制輸入處理；`controlnet.cpp:142,192,237,256–309` 是權重標頭、載入、token 規則、prepare/begin/inject。規則可參考，模型與 runtime 路徑要求 CUDA streams、BF16 CUDA 介面、裝置複製；[TELA main](https://github.com/liuxb99/tela/commit/a4505ac8750b4db89b52a2adb906fae63c481898) 的 `native/CMakeLists.txt:16,40` 同樣明確要求 CUDA。
 
 Mac 的既有 mmh3 可重用 `mmh3-input-videotoolbox/src/lib.rs:225` 影片解碼、`mmh3-metal/src/video_encoder.rs:416` clip VAE；`src/generation.rs:1308+` 現有 clip 條件使用 posterior sample 及噪聲，不能當作 ControlNet。實際缺口是 Union 2 載入與 Metal 控制分支前向、依 packed layout 把 skip 加回正確的影片 token；找不到已完成的 Metal ControlNet 實作或本機 Union 權重。這不是改 CLI 就能補，也不代表 mmh3 的有界文字塔改善已打通 Pose。**無新的完整生成，實際原生 Metal Pose 維持 NOT_VERIFIED。**
+
+## 原生階段回收
+
+單次 `mmh3 generate` 可搭配 `MMH3_METAL_BOUNDED_TE=1 MMH3_METAL_TRIM_PHASES=1`。後者在取樣開始、文字條件完成、取樣結束、影片解碼完成後等待既有 Metal queue，只放掉已退休的暫存配置，不釋放仍存活的權重或 tensor。預設關閉，不更改 fast/sparse/AnyFlow2 採樣，既有 `--vram-budget` 只計本程序配置、不可代替外部系統閘。CLI 依序列印 RSS、Mach physical footprint、Metal allocated、已釋放 pool、全系統 swap 和 Darwin pressure level；缺失值以 None 表示。
+
+實機小型 fixture（非正式模型）：pool 精確釋放 4,194,304 B，Metal allocation 4,653,056→458,752 B；連續第二次 trim 釋放 0 B，live array 逐位元正確。系統 swap 23,996,596,224 B、Darwin pressure 1 不變；第一次 fence 周期 physical footprint 反而由 8,733,392→131,023,568 B（不得以 Metal bytes 回落聲稱整機 footprint 降低），RSS 17,596,416→17,858,560 B。既有 memory/budget/text_encoder Metal 測試 6/6、CLI check 通過，Strata 8080 前後 HTTP 200。真實 Pose 模型與完整 H3 新出片皆未測。

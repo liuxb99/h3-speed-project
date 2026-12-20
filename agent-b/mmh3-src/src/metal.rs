@@ -232,3 +232,19 @@ mod tests {
         }
     }
 }
+
+/// Single-shot CLI only, opt-in. Drop old phase scratch; external host admission still applies.
+pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
+    if !matches!(std::env::var("MMH3_METAL_TRIM_PHASES").as_deref(), Ok("1")) {
+        return Ok(());
+    }
+    let [rss, footprint, swap, pressure] = mmh3_metal::host_memory();
+    let (metal_before, released, metal_after) = mmh3_metal::Device::shared()?.release_idle()?;
+    let [rss_after, footprint_after, swap_after, pressure_after] = mmh3_metal::host_memory();
+    eprintln!(
+        "metal phase={stage} rss_bytes={rss:?}->{rss_after:?} physical_footprint_bytes={footprint:?}->{footprint_after:?} \
+         metal_alloc_bytes={metal_before}->{metal_after} idle_released_bytes={released} \
+         swap_used_bytes={swap:?}->{swap_after:?} pressure_level={pressure:?}->{pressure_after:?}"
+    );
+    Ok(())
+}
