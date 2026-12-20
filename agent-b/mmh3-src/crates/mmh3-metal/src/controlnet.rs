@@ -1,9 +1,134 @@
 //! Metal primitives for the pruned H3 ControlNet. These do not enable a production Pose path.
 use crate::{Error, Result, ops::Array};
 use mmh3_core::{
-    controlnet::receives_skip,
+    dit::{config::DitConfig, latent::patchify_video},
+    safetensors::SafeTensors, tensor::Tensor,
+    controlnet::{PrunedControlNet, receives_skip},
     dit::layout::{Segment, SegmentKind},
 };
+
+/// Floating-point input projection from an actual, previously probed checkpoint, limited to the
+/// plain (non-inpaint) VAE latent columns. This type does not own the large control blocks.
+pub struct ControlInputProjection {
+    weight: Array,
+    pub bias: Array,
+    video_channels: usize,
+}
+
+impl ControlInputProjection {
+    pub fn load(device: &crate::Device, file: &SafeTensors, dit: &DitConfig) -> Result<Self> {
+        PrunedControlNet::probe(file, dit)?;
+        let read = |name| {
+            file.get(name)
+                .ok_or_else(|| format!("missing {name}"))
+                .and_then(|info| Tensor::load(file, info))
+        };
+        let matrix = read("control_proj_in.weight")?;
+        let bias = read("control_proj_in.bias")?;
+        let features = dit.video_patch_features();
+        let full_features = matrix.shape[1];
+        let video_columns = matrix
+            .data
+            .chunks_exact(full_features)
+            .flat_map(|row| row[..features].iter().copied())
+            .collect::<Vec<_>>();
+        if video_columns.iter().chain(&bias.data).any(|v| !v.is_finite()) {
+            return Err(Error::new("nonfinite ControlNet input projection".into()));
+        }
+        Ok(Self {
+            weight: Array::from_f32(device, dit.hidden, features, &video_columns)?,
+            bias: Array::from_f32(device, 1, dit.hidden, &bias.data)?,
+            video_channels: dit.video_channels,
+        })
+    }
+
+    /// Project a finite VAE latent matching the DiT target grid. Never reinterpret an arbitrary
+    /// flat cache blob as a latent or silently truncate odd spatial dimensions.
+    pub fn encode(&self, latent: &Tensor, target: [usize; 4]) -> Result<Array> {
+        let [channels, frames, h, w] = target;
+        let count = target.iter().try_fold(1usize, |acc, &n| acc.checked_mul(n));
+        if latent.shape != target || channels != self.video_channels || frames == 0
+            || h == 0 || w == 0 || h % 2 != 0 || w % 2 != 0
+            || count != Some(latent.data.len()) || latent.data.iter().any(|v| !v.is_finite())
+        {
+            return Err(Error::new("ControlNet latent does not match finite [C,T,H,W] target".into()));
+        }
+        let rows = patchify_video(latent);
+        let cols = channels * 4;
+        Array::from_f32(self.weight.device(), rows.len() / cols, cols, &rows)?
+            .linear(&self.weight)?.add(&self.bias)
+    }
+}
+
+/// Loaded checkpoint header, projected Pose input and small shared projections. Large blocks
+/// are read with the existing packed weight loader; at most one is live per step.
+pub struct PreparedControl {
+    pub(crate) config: DitConfig,
+    pub(crate) header: PrunedControlNet,
+    file: SafeTensors,
+    pub(crate) projected: Array,
+    pub(crate) input_bias: Array,
+    pub(crate) before_weight: Array,
+    pub(crate) before_bias: Array,
+    pub(crate) target: [usize; 4],
+    strength: f32,
+    start: f32,
+    end: f32,
+}
+
+impl PreparedControl {
+    /// `block_bytes_limit` is a caller-approved limit for streamable checkpoint bytes, not a
+    /// promise of system memory headroom. The caller must also reserve branch activations and
+    /// the existing DiT safety budget before invoking this experimental path.
+    pub fn load(
+        file: SafeTensors, dit: &DitConfig, latent: &Tensor, target: [usize; 4],
+        schedule: [f32; 3], block_bytes_limit: usize,
+    ) -> Result<Self> {
+        let [strength, start, end] = schedule;
+        if !strength.is_finite() || strength < 0.0 || !(0.0..=1.0).contains(&start)
+            || !(start..=1.0).contains(&end) {
+            return Err(Error::new("invalid ControlNet schedule".into()));
+        }
+        let header = PrunedControlNet::probe(&file, dit)?;
+        for n in 0..header.layers.len() {
+            let prefix = format!("control_blocks.{n}.");
+            let bytes = file.tensors().iter().filter(|info| info.name.starts_with(&prefix))
+                .try_fold(0usize, |sum, info| sum.checked_add(info.byte_count()));
+            if bytes.is_none_or(|n| n > block_bytes_limit) {
+                return Err(Error::new(format!("ControlNet block {n} exceeds approved checkpoint byte budget")));
+            }
+        }
+        let device = crate::Device::shared()?;
+        let input = ControlInputProjection::load(&device, &file, dit)?;
+        let projected = input.encode(latent, target)?;
+        let load = |name, rows, cols| -> Result<Array> {
+            let info = file.get(name).ok_or_else(|| Error::new(format!("missing {name}")))?;
+            let values = Tensor::load(&file, info)?;
+            if values.data.iter().any(|v| !v.is_finite()) {
+                return Err(Error::new(format!("nonfinite {name}")));
+            }
+            Array::from_f32(&device, rows, cols, &values.data)
+        };
+        let before_weight = load("control_blocks.0.before_proj.weight", dit.hidden, dit.hidden)?;
+        let before_bias = load("control_blocks.0.before_proj.bias", 1, dit.hidden)?;
+        Ok(Self {
+            config: dit.clone(), header, file, projected, input_bias: input.bias,
+            before_weight, before_bias, target, strength, start, end,
+        })
+    }
+
+    pub(crate) fn strength_at(&self, sigma: f32, shift: f32) -> f32 {
+        use mmh3_core::dit::timestep::time_shift_sigma;
+        let hi = time_shift_sigma(1. - self.start, 1., shift);
+        let lo = time_shift_sigma(1. - self.end, 1., shift);
+        if sigma >= lo - 1e-5 && sigma <= hi + 1e-5 { self.strength } else { 0.0 }
+    }
+
+    pub(crate) fn load_block(&self, index: usize) -> Result<crate::model::Weights> {
+        let prefix = format!("control_blocks.{index}.");
+        crate::model::Weights::load_selected(&self.file, &prefix, |name| !name.starts_with("before_proj."))
+    }
+}
 
 fn check_layout(hidden: &Array, segments: &[Segment]) -> Result<()> {
     let mut last = 0;
