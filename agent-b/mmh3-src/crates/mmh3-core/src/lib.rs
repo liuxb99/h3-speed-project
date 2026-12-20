@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod controlnet;
 pub mod direct_file;
 pub mod dit;
 pub mod dwd;
