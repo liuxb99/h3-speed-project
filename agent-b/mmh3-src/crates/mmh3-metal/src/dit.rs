@@ -1340,6 +1340,8 @@ impl MetalDit {
                     && !w.contains(&format!("{p}.norm2.bias"))
             });
         let mut pending: Option<(Array, Array)> = None;
+        let mut control_injections = 0usize;
+        let mut control_wall = std::time::Duration::ZERO;
         for layer in 0..c.layers {
             let p = format!("blocks.{layer}");
             if let Some(pass) = &mut pass {
@@ -1430,10 +1432,13 @@ impl MetalDit {
 
             if let Some((control, strength)) = active_control {
                 if let Ok(index) = control.header.layers.binary_search(&layer) {
+                    let control_start = Instant::now();
                     if let Some((delta, gates)) = pending.take() {
                         hidden = hidden.add_gated(&delta, &gates, &rows, 5)?;
                     }
-                    let cw = control.load_block(index)?;
+                    let mut cw = control.load_block(index)?;
+                    cw.linear_precision = self.weights.linear_precision;
+                    cw.attention_precision = self.weights.attention_precision;
                     let current = branch.take().ok_or_else(|| Error::new("missing ControlNet branch".into()))?;
                     let m = cw.linear(&time, "adaln_proj.linear")?;
                     let m = m.reshape(m.len() / (6 * width), 6 * width)?;
@@ -1452,6 +1457,8 @@ impl MetalDit {
                     branch = Some(current);
                     // Drain before advancing to the next streamed branch block, analogous to a one-slot stream.
                     d.synchronize()?;
+                    control_injections += 1;
+                    control_wall += control_start.elapsed();
                 }
             }
 
@@ -1469,6 +1476,9 @@ impl MetalDit {
             }
         }
 
+        if active_control.is_some() {
+            eprintln!("Metal Pose sigma={:.6} injected_layers={} streamed_block_ms={:.2}", inputs.sigma, control_injections, control_wall.as_secs_f64() * 1e3);
+        }
         if profiling {
             // Drain the async queue so this step's GPU-busy delta is complete and the
             // wall clock honestly includes work that was still in flight at step end.

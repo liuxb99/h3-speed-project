@@ -186,7 +186,6 @@ mod tests {
 /// prompt reference clip, this preserves the full generation timeline with no canvas fitting,
 /// resampling, audio decode, or frame filling. The caller must reserve RGB bytes before decode.
 #[cfg(feature = "metal")]
-#[allow(dead_code)] // Experimental, not exposed through the production CLI.
 pub(crate) fn load_control_canvas(
     path: &Path,
     frames: usize,
@@ -205,19 +204,9 @@ pub(crate) fn load_control_canvas(
     {
         return Err("Pose video frame count or FPS differs from the requested generation".into());
     }
-    let rgb_bytes = [frames, height, width, 3, size_of::<f32>()]
-        .into_iter()
-        .try_fold(1usize, usize::checked_mul)
-        .and_then(|n| n.checked_mul(2))
-        .ok_or("Pose decode buffer size overflow")?;
-    if rgb_bytes > rgb_bytes_budget {
-        return Err("Pose video RGB decode exceeds caller's resource budget".into());
-    }
-    // The coded dimensions are verified before the decoder can allocate an oversized frame.
-    if track.width != width || track.height != height {
-        return Err("Pose video dimensions differ; resize explicitly using the established workflow".into());
-    }
-    let decoded = decode_frames(&mut file, frames)?;
+    let decoded = mmh3_input_videotoolbox::decode_control_frames(
+        &mut file, frames, width, height, rgb_bytes_budget,
+    )?;
     if decoded.shape != [frames, height, width, 3] {
         return Err("Pose decoder output does not cover the requested frame grid".into());
     }

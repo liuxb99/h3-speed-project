@@ -25,3 +25,26 @@
 前置狀態實測：2026-12-20 Mac 128 GiB，Strata 4/4 slots 閒置、health loaded；既有 governor 預估准許（swap 22.35 GiB 穩定、free 約 27.5 GiB、磁碟 183.4 GiB），但同時 `vm_stat` 嚴格 free 26.49 GiB，小於 36.220 GiB，故研究執行仍 **BLOCKED_SAFETY**。不調低或繞過任一閘。日後須同時通過現有 governor、獨立 GPU lease 和 Strata 監督，再走原生 CLI 的局部 veto；研究分支本身不替代外層監控。
 
 必要但尚缺的控制權重只列同檔：O87 既有 `minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors`，4,531,220,608 B，SHA256 `890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612`。Mac 的共享 ControlNet 目錄空；其他 TE、DiT、音訊及影片 VAE 和 AnyFlow2 既有檔可在本機讀，未重抓。磁碟有空間容納 4.22 GiB 私網同檔搬移並保留 100 GiB 底線，但不代表 RAM 已放行。本輪不搬權重，0 次完整生成。
+
+## 第三 checkpoint：研究 CLI 與保護閘
+
+在隔離 worktree 建置，不是現役 TELA 服務的命令；驗收前須由既有 Mac 全機 governor 取得單線租約並監控 Strata。CLI 額外執行嚴格 physical free/pressure/swap veto；無法證明安全就不開始，且在 VAE、各去噪步、輸出前重查。正常門檻不是加速目標，不為出片下修。
+
+```sh
+MMH3_METAL_POSE_RESEARCH=1 MMH3_METAL_BOUNDED_TE=1 MMH3_METAL_TRIM_PHASES=1 MMH3_POOL_LIMIT_GB=1 \
+mmh3 generate --pose-control POSE_1344x768_124f_24fps.mp4 \
+ --pose-controlnet EXISTING_UNION2_PRUNED_CONVROT.safetensors \
+ --pose-rgb-budget-mib 1550 --pose-block-budget-mib 768 --vram-budget 23 \
+ --attention dense --pose-strength ACTUAL_BASELINE_STRENGTH \
+ --width 1344 --height 768 --frames 124 --reference EXISTING_CHARACTER.png \
+ --prompt-file EXISTING_PROMPT.txt --seed ACTUAL_BASELINE_SEED --out ISOLATED_OUTPUT.mp4
+```
+
+上例骨架與模組參數仍以既有正式配方的實際數值為準；不得把範例當成已通過的生成命令。它沒有選新採樣策略，任何真機試驗先鎖 scheduler、steps、LoRA、weights 及 all input hashes。此分支未把選項公開給正式 server，也未把持久快取寫入 CLI 預設，避免尚未驗證的跨請求誤重用。
+
+- VideoToolbox 精確模式只配置一次 `[124,768,1344,3]` FP32 RGB（1,535,901,696 B，約 1464.75 MiB）；加 32 MiB 局部保留，拒絕 metadata／解碼實際尺寸不符。生成仍需整機安全閘額外為 VT surface 與 VAE scratch 核算。
+- 37×24×42 = 37,296 video rows，未計入 reference/text/audio。單一 FP32 hidden 765 MiB、QKV 3,059 MiB、expanded FFN 4,079 MiB。這些只是原始張量大小，不是峰值或總和，實際生命週期與多重緩衝仍要測。
+- Union2 INT8 4,531,220,608 B，linears 約 367.5 MiB/層，BF16 after_proj 約 55.1 MiB/層，首層額外 55.1 MiB before_proj；分層讀入使用單槽，先 sync 再離開分支 cur block。整份檔案保護預算仍以全額計入，不得以單層數字取代整機 peak。
+- 真機下一步：先在完全不載大型權重的狀態查安全閘，再做現有資源內的第一個有明確預算真實診斷。若要搬 Union2，只能使用已登錄的 O87 既有同 SHA 原檔、不下載新權重；若普通壓力、實體餘裕、Swap、Strata 健康或互斥條件未通過，不讀正式權重、不跑影片。不與其他 Mac 生產工作並行。
+
+驗證：原生 VideoToolbox 從既有 H.264 MP4 解碼一幀，與原 decoder 逐值相同；尺寸不符與 raw 預算不足都拒絕。實際 `mmh3 generate` 缺研究隔離環境時 exit 1、無 MP4 落盤，訊息明確為研究模式及資源設定不足（未進入影片讀取）。現有硬閘單元測試 2/2，隔離 Metal CLI build/check 通過。
