@@ -249,10 +249,27 @@ struct Wanted {
 
 impl UnitReader {
     pub fn new(files: &Files) -> io::Result<Self> {
+        Self::open(files, false)
+    }
+
+    /// Open all weight descriptors without silently accepting a cached fallback.
+    pub fn require_uncached(files: &Files) -> io::Result<Self> {
+        Self::open(files, true)
+    }
+
+    fn open(files: &Files, require_uncached: bool) -> io::Result<Self> {
         let files: Vec<DirectFile> = files
             .paths
             .iter()
-            .map(|path| DirectFile::open(path))
+            .map(|path| {
+                let file = DirectFile::open(path)?;
+                if require_uncached && !file.has_cache_bypass() {
+                    return Err(io::Error::other(format!(
+                        "cache bypass refused for weight file {}", path.display()
+                    )));
+                }
+                Ok(file)
+            })
             .collect::<io::Result<_>>()?;
         let staging = files
             .iter()

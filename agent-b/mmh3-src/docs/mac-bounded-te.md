@@ -24,3 +24,5 @@ Mac 的既有 mmh3 可重用 `mmh3-input-videotoolbox/src/lib.rs:225` 影片解�
 單次 `mmh3 generate` 可搭配 `MMH3_METAL_BOUNDED_TE=1 MMH3_METAL_TRIM_PHASES=1`。後者在取樣開始、文字條件完成、取樣結束、影片解碼完成後等待既有 Metal queue，只放掉已退休的暫存配置，不釋放仍存活的權重或 tensor。預設關閉，不更改 fast/sparse/AnyFlow2 採樣，既有 `--vram-budget` 只計本程序配置、不可代替外部系統閘。CLI 依序列印 RSS、Mach physical footprint、Metal allocated、已釋放 pool、全系統 swap 和 Darwin pressure level；缺失值以 None 表示。
 
 實機小型 fixture（非正式模型）：pool 精確釋放 4,194,304 B，Metal allocation 4,653,056→458,752 B；連續第二次 trim 釋放 0 B，live array 逐位元正確。系統 swap 23,996,596,224 B、Darwin pressure 1 不變；第一次 fence 周期 physical footprint 反而由 8,733,392→131,023,568 B（不得以 Metal bytes 回落聲稱整機 footprint 降低），RSS 17,596,416→17,858,560 B。既有 memory/budget/text_encoder Metal 測試 6/6、CLI check 通過，Strata 8080 前後 HTTP 200。真實 Pose 模型與完整 H3 新出片皆未測。
+
+有界文字串流現檢查每個權重檔描述子的 F_NOCACHE 確實成功；拒絕時在首層前硬停，不悄悄走普通頁快取。只限 opt-in 有界模式；一般串流和 Linux O_DIRECT 語意不改。實機 Metal 有界文字塔等價測試、CPU 串流／DirectFile 4/4 均過。實際 TE INT8 和 FL2VA INT8 檔案在 Mac 本機確認存在，唯讀開啟設定 F_NOCACHE 回傳 0，未讀取權重資料；不代表 12/20 的 RAM 壓力源因已被證實。

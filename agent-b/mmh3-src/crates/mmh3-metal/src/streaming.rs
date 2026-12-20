@@ -56,8 +56,12 @@ struct Loader {
 }
 
 impl Loader {
-    fn start(files: &Files) -> Result<Self> {
-        let mut reader = UnitReader::new(files).map_err(read_error)?;
+    fn start(files: &Files, require_uncached: bool) -> Result<Self> {
+        let mut reader = if require_uncached {
+            UnitReader::require_uncached(files)
+        } else {
+            UnitReader::new(files)
+        }.map_err(read_error)?;
         let (requests, received) = channel::<(Unit, Arc<Region>)>();
         let (answer, answers) = channel();
         let thread = std::thread::Builder::new()
@@ -130,6 +134,7 @@ pub(crate) struct Stream {
     /// How many of them there are, wherever they are.
     regions: usize,
     max_regions: usize,
+    require_uncached: bool,
     /// Whether units may be kept back at all.
     keeps: bool,
 }
@@ -157,6 +162,7 @@ impl Stream {
             used: VecDeque::new(),
             regions: 0,
             max_regions: REGIONS,
+            require_uncached: false,
             keeps: true,
         }
     }
@@ -199,6 +205,7 @@ impl Stream {
         debug_assert!(self.settled.is_none() && self.regions == 0);
         self.keep_none();
         self.max_regions = 1;
+        self.require_uncached = true;
         println!("{}: one weight region ({} bytes)", self.what, self.largest());
     }
 
@@ -220,7 +227,7 @@ impl Stream {
     /// Starts the thread, the first time a unit is read.
     fn start(&mut self) -> Result<()> {
         if self.loader.is_none() {
-            self.loader = Some(Loader::start(&self.files)?);
+            self.loader = Some(Loader::start(&self.files, self.require_uncached)?);
         }
         Ok(())
     }
