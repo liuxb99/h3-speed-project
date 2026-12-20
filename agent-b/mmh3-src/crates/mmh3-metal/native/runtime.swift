@@ -517,6 +517,21 @@ func metalHostMemory(_ out: UnsafeMutablePointer<UInt64>) {
         ? UInt64(pressure) : UInt64.max
 }
 
+// Strict physical free pages, not inactive/reclaimable memory.
+@_cdecl("mmh3_metal_physical_free_bytes")
+func metalPhysicalFreeBytes() -> UInt64 {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var vm = vm_statistics64_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+    let rc = withUnsafeMutablePointer(to: &vm) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            host_statistics64(host, HOST_VM_INFO64, $0, &count)
+        }
+    }
+    return rc == KERN_SUCCESS ? UInt64(vm.free_count) * UInt64(vm_kernel_page_size) : UInt64.max
+}
+
 /// What one process may fill of this device and what it has filled, which is what a caller asking
 /// whether another checkpoint fits has to go on. It takes no context: the numbers belong to the
 /// device, and every context here computes on the system default one.

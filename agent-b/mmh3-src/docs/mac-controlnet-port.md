@@ -17,3 +17,11 @@
 - O87 同版現有 Union2 INT8 檔頭（SHA256 `890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612`，4,531,220,608 B）實際讀證：40 組 `int8_tensorwise, convrot: true, groupsize: 256`，逐輸出 FP32 scale、pruned `adaln_basis`，注入層 0/5/10/15/20/25/30/35/40/45。這與現有 Metal INT8 ConvRot loader 格式相符，並非已載入 Mac 真實權重。
 - 真機 tiny fixtures：VAE 3/3、DiT 10/10、residual 1/1；零 strength/no-control 完全一致，兩個控制 latent 產生不同受控輸出，原模式可還原。CPU header+cache 2/2，`cargo check --features metal` 通過。Strata 8080 前後 HTTP 200。沒有載入 production GPU weights、不做完整 H3、不產出 MP4、不修改現役服務。
 - 仍未達成：正式 CLI／recipe 接線、帶現有 request global memory guard 的權重與 activations 聯合核算、實際 O87 checkpoint 在 Mac 前向、Spark／AnyFlow2／Metal 耗時比較及正式 MV 視覺驗收。不得將本研究分支標記為 Mac 正式生產配方。
+
+## 研究 CLI 資源前置硬閘
+
+沿用 R81 的 23 GiB 程序配置上限，不把這個值當全機。單一研究路徑另保留 1 GiB 重用 pool、整個既有 Union2 檔案 4,531,220,608 B（對 mmap／I/O 緩衝的保守計帳，不代表全部常駐），再保留 8 GiB 實體餘裕。23 GiB 配置時嚴格實體 free 下限 **38,890,958,976 B（36.220 GiB）**。這是允許啟動的最小物理餘裕，**不是實測整機峰值或數學上界**。局部限制另計：Pose RGB 最多 1664 MiB（1344×768×124×3×4 = 1464.75 MiB 原始 FP32 RGB，不含工作區），單 ControlBlock 1536 MiB。不可為取得通過而任意降低程序上限。
+
+前置狀態實測：2026-12-20 Mac 128 GiB，Strata 4/4 slots 閒置、health loaded；既有 governor 預估准許（swap 22.35 GiB 穩定、free 約 27.5 GiB、磁碟 183.4 GiB），但同時 `vm_stat` 嚴格 free 26.49 GiB，小於 36.220 GiB，故研究執行仍 **BLOCKED_SAFETY**。不調低或繞過任一閘。日後須同時通過現有 governor、獨立 GPU lease 和 Strata 監督，再走原生 CLI 的局部 veto；研究分支本身不替代外層監控。
+
+必要但尚缺的控制權重只列同檔：O87 既有 `minimax_h3_fun_controlnet_union_2.0_pruned_int8_convrot.safetensors`，4,531,220,608 B，SHA256 `890af58bb350f0c2f6c409b1c67ea8f4196654297d037769b72de1e6f504c612`。Mac 的共享 ControlNet 目錄空；其他 TE、DiT、音訊及影片 VAE 和 AnyFlow2 既有檔可在本機讀，未重抓。磁碟有空間容納 4.22 GiB 私網同檔搬移並保留 100 GiB 底線，但不代表 RAM 已放行。本輪不搬權重，0 次完整生成。

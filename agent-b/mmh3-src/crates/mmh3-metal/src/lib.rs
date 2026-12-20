@@ -133,6 +133,7 @@ unsafe extern "C" {
     fn mmh3_metal_synchronize(context: *mut c_void) -> i32;
     fn mmh3_metal_release_idle(context: *mut c_void, output: *mut u64) -> i32;
     fn mmh3_metal_host_memory(output: *mut u64);
+    fn mmh3_metal_physical_free_bytes() -> u64;
     fn mmh3_metal_alloc(context: *mut c_void, bytes: usize, data: *const c_void) -> *mut c_void;
     fn mmh3_metal_wrap(
         context: *mut c_void,
@@ -211,6 +212,13 @@ pub fn free_bytes() -> Result<usize> {
         0 => free,
         limit => free.min(limit.saturating_sub(ALLOCATED.load(Ordering::Relaxed))),
     })
+}
+
+/// Strict physical free pages, excluding inactive/reclaimable memory.
+pub fn physical_free_bytes() -> Option<u64> {
+    // SAFETY: platform query without arguments or retained pointers.
+    let bytes = unsafe { mmh3_metal_physical_free_bytes() };
+    (bytes != u64::MAX).then_some(bytes)
 }
 
 /// Current RSS, physical footprint, system swap used, and Darwin pressure level.

@@ -248,3 +248,107 @@ pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+const GIB: u64 = 1 << 30;
+const POSE_MAX_PROCESS_BUDGET_GIB: f32 = 23.0; // matches the prior isolated R81 cap
+const POSE_GUARD_BYTES: u64 = 8 * GIB;
+
+fn env_is(name: &str, value: &str) -> bool {
+    std::env::var(name).as_deref() == Ok(value)
+}
+
+/// Guard the research path before any model or VAE load. This is an additional local veto;
+/// the existing resource governor, single Metal lease, and ongoing Strata supervisor still apply.
+#[allow(dead_code)] // Called by the isolated Pose CLI, not by existing render recipes.
+pub(crate) fn pose_resource_guard(
+    options: &HashMap<&str, &str>,
+    checkpoint_bytes: u64,
+) -> Result<(), Box<dyn Error>> {
+    if !env_is("MMH3_METAL_POSE_RESEARCH", "1")
+        || !env_is("MMH3_METAL_BOUNDED_TE", "1")
+        || !env_is("MMH3_METAL_TRIM_PHASES", "1")
+        || !env_is("MMH3_POOL_LIMIT_GB", "1")
+    {
+        return Err("Metal Pose is isolated research; requires explicit research, bounded TE, phase trim and 1 GiB pool".into());
+    }
+    pose_check_buffer_budgets(options)?;
+    let budget_gib = option_float(options, "vram-budget", 0.0)?;
+    let required = pose_headroom_bytes(budget_gib, checkpoint_bytes)?;
+    let free = mmh3_metal::physical_free_bytes();
+    let [_, _, swap, pressure] = mmh3_metal::host_memory();
+    pose_check_snapshot(required, free, swap, pressure)?;
+    eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external governor, lease and Strata monitor still required");
+    Ok(())
+}
+
+fn pose_check_buffer_budgets(options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
+    for (name, maximum) in [("pose-rgb-budget-mib", 1664), ("pose-block-budget-mib", 1536)] {
+        let value = option_number(options, name, 0)?;
+        if value == 0 || value > maximum {
+            return Err(format!("Metal Pose requires an explicit positive --{name} <={maximum} MiB").into());
+        }
+    }
+    Ok(())
+}
+
+fn pose_headroom_bytes(budget_gib: f32, checkpoint_bytes: u64) -> Result<u64, Box<dyn Error>> {
+    if !budget_gib.is_finite() || budget_gib <= 0.0 || budget_gib > POSE_MAX_PROCESS_BUDGET_GIB
+        || checkpoint_bytes == 0
+    {
+        return Err("Metal Pose requires an explicit positive --vram-budget <=23 GiB and nonempty control checkpoint".into());
+    }
+    // Parent process cap excludes reusable Metal allocations and some host-side memory.
+    // Charge the whole checkpoint again for staging/cache cover, the 1 GiB pool separately,
+    // and keep 8 GiB physical margin. This is an admission floor, not a proven pipeline peak.
+    let budget_bytes = (f64::from(budget_gib) * GIB as f64).ceil() as u64;
+    Ok(budget_bytes.checked_add(checkpoint_bytes)
+        .and_then(|combined| combined.checked_add(GIB + POSE_GUARD_BYTES))
+        .ok_or("Metal Pose envelope overflow")?)
+}
+
+fn pose_check_snapshot(
+    required: u64,
+    physical_free: Option<u64>,
+    swap_used: Option<u64>,
+    pressure: Option<u64>,
+) -> Result<(), Box<dyn Error>> {
+    match (physical_free, swap_used, pressure) {
+        (Some(free), Some(swap), Some(1)) if free >= required && swap < 25 * GIB => Ok(()),
+        _ => Err(format!(
+            "Metal Pose BLOCKED_SAFETY: physical_free_bytes={physical_free:?}, required={required}, swap_used_bytes={swap_used:?}, pressure_level={pressure:?}"
+        ).into()),
+    }
+}
+
+#[cfg(test)]
+mod pose_resource_tests {
+    use super::*;
+
+    #[test]
+    fn raw_rgb_and_control_block_are_bounded_separately() {
+        let mut options = HashMap::from([
+            ("pose-rgb-budget-mib", "512"),
+            ("pose-block-budget-mib", "768"),
+        ]);
+        assert!(pose_check_buffer_budgets(&options).is_ok());
+        options.insert("pose-rgb-budget-mib", "1665");
+        assert!(pose_check_buffer_budgets(&options).is_err());
+        options.remove("pose-rgb-budget-mib");
+        assert!(pose_check_buffer_budgets(&options).is_err());
+    }
+
+    #[test]
+    fn budget_has_staging_pool_and_strict_physical_headroom() {
+        let required = pose_headroom_bytes(23.0, 4_531_220_608).unwrap();
+        assert_eq!(required, 32 * GIB + 4_531_220_608);
+        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), Some(1)).is_ok());
+        assert!(pose_check_snapshot(required, Some(required - 1), Some(24 * GIB), Some(1)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(25 * GIB), Some(1)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), Some(2)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), None).is_err());
+        assert!(pose_headroom_bytes(f32::NAN, 1).is_err());
+        assert!(pose_headroom_bytes(24.0, 1).is_err());
+        assert!(pose_headroom_bytes(0.0, 1).is_err());
+        assert!(pose_headroom_bytes(23.0, u64::MAX).is_err());
+    }
+}
