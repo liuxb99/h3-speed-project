@@ -48,3 +48,9 @@ mmh3 generate --pose-control POSE_1344x768_124f_24fps.mp4 \
 - 真機下一步：先在完全不載大型權重的狀態查安全閘，再做現有資源內的第一個有明確預算真實診斷。若要搬 Union2，只能使用已登錄的 O87 既有同 SHA 原檔、不下載新權重；若普通壓力、實體餘裕、Swap、Strata 健康或互斥條件未通過，不讀正式權重、不跑影片。不與其他 Mac 生產工作並行。
 
 驗證：原生 VideoToolbox 從既有 H.264 MP4 解碼一幀，與原 decoder 逐值相同；尺寸不符與 raw 預算不足都拒絕。實際 `mmh3 generate` 缺研究隔離環境時 exit 1、無 MP4 落盤，訊息明確為研究模式及資源設定不足（未進入影片讀取）。現有硬閘單元測試 2/2，隔離 Metal CLI build/check 通過。
+
+## 第四 checkpoint：選用原生 Pose latent 快取
+
+`--pose-cache-dir EXISTING_DIR` 選用（預設不開）。實際計算 Pose 與 VAE 檔 SHA256，不信任 CLI 輸入雜湊。沿用 macOS CryptoKit 256 KiB F_NOCACHE 讀取，避免為雜湊載入整份模型；讀取、解碼/編碼與重用前後核對檔身分、大小及修改/更動時間，變更則拒絕。使用既有 Safetensors，寫入當地獨立 0700 暫存目錄並 sync，再用 hard-link 原子發布，同 key 不覆寫。任何外來 metadata/shape/dtype、NaN、異常文件或變更均失敗關閉，不利用不可信資料填空。快取命中只跳過 Pose video decode/FP16 VAE encode，仍每個去噪步正常投影/注入 ControlNet。分開記錄 fingerprint、decode、VAE、cache hit。
+
+CPU 路徑兩測試通過：原生已知 SHA-256 對照、來源變更拒絕，與重覆發布不覆寫、暫存清理。實際長素材冷啟／快取命中耗時、跨請求同畫質尚未量測；Native VAE FP16 不等於 ODA 的 Pose INT8 加速。

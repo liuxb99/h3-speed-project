@@ -17,6 +17,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::io;
 
 unsafe extern "C" {
+    fn mmh3_vt_sha256_fd(fd: c_int, digest: *mut u8) -> c_int;
     fn mmh3_vtdec_create(parameter_sets: *const u8, length: usize) -> *mut c_void;
     fn mmh3_vtdec_size(
         handle: *mut c_void,
@@ -321,4 +322,18 @@ fn bounded_control_read_matches_existing_video_decoder() {
     let bounded = decode_control_frames(&mut file, 1, w, h, 64 << 20).unwrap();
     let mut ordinary = Mp4File::open(path).unwrap();
     assert_eq!(bounded, decode_frames(&mut ordinary, 1).unwrap());
+}
+
+/// Content digest through the system CryptoKit, using a new uncached stream. The caller compares
+/// file identity/mtime around digesting and use; this does not make externally mutable files
+/// immutable.
+pub fn sha256_file(file: &std::fs::File) -> io::Result<String> {
+    use std::os::fd::AsRawFd;
+    let mut digest = [0_u8; 32];
+    // SAFETY: Rust keeps this separate FD and a writable 32-byte digest alive for the whole call.
+    let result = unsafe { mmh3_vt_sha256_fd(file.as_raw_fd(), digest.as_mut_ptr()) };
+    if result != 0 {
+        return Err(failure("Pose cache SHA-256"));
+    }
+    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
 }
