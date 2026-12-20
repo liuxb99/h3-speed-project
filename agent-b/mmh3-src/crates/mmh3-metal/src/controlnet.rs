@@ -74,6 +74,7 @@ pub struct PreparedControl {
     strength: f32,
     start: f32,
     end: f32,
+    block_bytes_limit: usize,
 }
 
 impl PreparedControl {
@@ -113,7 +114,7 @@ impl PreparedControl {
         let before_bias = load("control_blocks.0.before_proj.bias", 1, dit.hidden)?;
         Ok(Self {
             config: dit.clone(), header, file, projected, input_bias: input.bias,
-            before_weight, before_bias, target, strength, start, end,
+            before_weight, before_bias, target, strength, start, end, block_bytes_limit,
         })
     }
 
@@ -126,7 +127,9 @@ impl PreparedControl {
 
     pub(crate) fn load_block(&self, index: usize) -> Result<crate::model::Weights> {
         let prefix = format!("control_blocks.{index}.");
-        crate::model::Weights::load_selected(&self.file, &prefix, |name| !name.starts_with("before_proj."))
+        crate::model::Weights::load_selected_uncached(
+            &self.file, &prefix, |name| !name.starts_with("before_proj."), self.block_bytes_limit,
+        )
     }
 }
 

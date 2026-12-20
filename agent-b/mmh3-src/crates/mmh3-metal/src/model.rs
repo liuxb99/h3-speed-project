@@ -231,6 +231,17 @@ impl Weights {
         Self::load_leaving(file, prefix, keep, |_| false)
     }
 
+    /// Read one selected group into a budgeted, aligned region without accepting a
+    /// buffered I/O fallback. This is opt-in for the isolated ControlNet loader.
+    pub(crate) fn load_selected_uncached(
+        file: &SafeTensors,
+        prefix: &str,
+        keep: impl Fn(&str) -> bool,
+        byte_limit: usize,
+    ) -> Result<Self> {
+        Self::load_regions(file, prefix, keep, |_| false, &[], Some(byte_limit))
+    }
+
     /// `load_selected`, leaving the tensors `leave` names on the disk. Their units bring them to the
     /// device with `load_unit` when they run.
     pub fn load_leaving(
@@ -250,6 +261,17 @@ impl Weights {
         keep: impl Fn(&str) -> bool,
         leave: impl Fn(&str) -> bool,
         concatenated: &[Concatenated],
+    ) -> Result<Self> {
+        Self::load_regions(file, prefix, keep, leave, concatenated, None)
+    }
+
+    fn load_regions(
+        file: &SafeTensors,
+        prefix: &str,
+        keep: impl Fn(&str) -> bool,
+        leave: impl Fn(&str) -> bool,
+        concatenated: &[Concatenated],
+        require_uncached_limit: Option<usize>,
     ) -> Result<Self> {
         let device = Device::shared()?;
         let mut tensors = HashMap::new();
@@ -328,8 +350,18 @@ impl Weights {
             }
         }
         if !kept.tensors().is_empty() {
+            let mut reader = if let Some(limit) = require_uncached_limit {
+                if kept.bytes() > limit {
+                    return Err(Error::out_of_memory(format!(
+                        "aligned ControlNet block {} needs {} bytes, exceeding {limit}", prefix, kept.bytes()
+                    )));
+                }
+                UnitReader::require_uncached(&files)?
+            } else {
+                UnitReader::new(&files)?
+            };
             let mut region = Region::new(kept.bytes())?;
-            UnitReader::new(&files)?.read(
+            reader.read(
                 &kept,
                 Region::bytes_mut(&mut region).expect("nothing else holds a new region"),
             )?;
@@ -1175,6 +1207,22 @@ fn gather_rows(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn uncached_block_checks_page_rounded_region_before_read() {
+        let dir = std::env::temp_dir().join(format!("mmh3-budget-page-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("control.safetensors");
+        mmh3_core::safetensors::write_f32(&path, &[("block.bias", &[1], &[3.0])], &[]).unwrap();
+        let file = SafeTensors::open(&path).unwrap();
+        let Err(error) = Weights::load_selected_uncached(&file, "block.", |_| true, 4) else {
+            panic!("raw weight bytes fit but a full Metal page must be charged")
+        };
+        assert!(error.to_string().contains("aligned ControlNet block"), "{error}");
+        let loaded = Weights::load_selected_uncached(&file, "block.", |_| true, crate::PAGE).unwrap();
+        assert_eq!(loaded.shape("bias").unwrap(), [1]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     use super::*;
 
     #[test]

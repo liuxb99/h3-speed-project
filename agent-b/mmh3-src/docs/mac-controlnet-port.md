@@ -48,3 +48,7 @@ mmh3 generate --pose-control POSE_1344x768_124f_24fps.mp4 \
 - 真機下一步：先在完全不載大型權重的狀態查安全閘，再做現有資源內的第一個有明確預算真實診斷。若要搬 Union2，只能使用已登錄的 O87 既有同 SHA 原檔、不下載新權重；若普通壓力、實體餘裕、Swap、Strata 健康或互斥條件未通過，不讀正式權重、不跑影片。不與其他 Mac 生產工作並行。
 
 驗證：原生 VideoToolbox 從既有 H.264 MP4 解碼一幀，與原 decoder 逐值相同；尺寸不符與 raw 預算不足都拒絕。實際 `mmh3 generate` 缺研究隔離環境時 exit 1、無 MP4 落盤，訊息明確為研究模式及資源設定不足（未進入影片讀取）。現有硬閘單元測試 2/2，隔離 Metal CLI build/check 通過。
+
+合流 CLI 真機負向測試：以 4,531,220,608 B **空白稀疏佔位檔**檢查尚未讀任何模型時的 preflight，`physical_free_bytes=26,566,688,768`、`required=38,890,958,976`、Darwin pressure 1，exit 1、無 MP4。不把空檔當權重。真正權重另以既有 `mmh3-tools inspect <union> --controlnet-for <dit>` 唯讀驗證結構，可報最大 block 檔內位元組，但不分配重模型。以實本 DiT 當不合規 ControlNet 候選時，工具確實拒絕 `missing control_proj_in.weight`。
+
+在實際逐層載入，RTX 來源模型既有權重不改；Metal 為每層配置一個 page-aligned Region，先驗**對齊後**長度及 F_NOCACHE、每層完成 GPU fence 才放手。原生微型 DiT 10/10 含控制分支通過，另以 4-byte fixture 證實預算 4-byte 拒絕、整 page 才接納。這證明受控讀取與流程，不證明真實模型全片圖像或全機峰值。
