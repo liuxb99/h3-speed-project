@@ -6,6 +6,7 @@
 pub mod audio_encoder;
 pub mod audio_vae;
 pub mod bench;
+pub mod controlnet;
 pub mod dit;
 pub mod latent_upscaler;
 mod model;
