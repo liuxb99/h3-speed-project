@@ -122,6 +122,7 @@ pub fn load_dit(
         env_is("MMH3_METAL_POSE_BOUNDED_DIT", "1"),
         crate::generation::keeps_models(),
     )?;
+    let regions = pose_dit_regions(bounded, std::env::var("MMH3_METAL_POSE_DIT_REGIONS").ok().as_deref())?;
     let mut dit = {
         let file = SafeTensors::open(Path::new(&path))?;
         if bounded {
@@ -187,7 +188,7 @@ pub fn load_dit(
     }
 
     if bounded {
-        dit.bound_streaming_weights()?;
+        dit.bound_streaming_weights(regions)?;
     }
 
     println!(
@@ -298,6 +299,18 @@ fn pose_bounded_dit(
     Ok(true)
 }
 
+fn pose_dit_regions(bounded: bool, requested: Option<&str>) -> Result<usize, Box<dyn Error>> {
+    if !bounded {
+        return Ok(1);
+    }
+    match requested {
+        None | Some("1") => Ok(1),
+        Some("2") => Ok(2),
+        Some("3") => Ok(3),
+        _ => Err("MMH3_METAL_POSE_DIT_REGIONS must be 1, 2 or 3".into()),
+    }
+}
+
 const GIB: u64 = 1 << 30;
 const POSE_MAX_PROCESS_BUDGET_GIB: f32 = 23.0; // matches the prior isolated R81 cap
 const POSE_GUARD_BYTES: u64 = 8 * GIB;
@@ -376,6 +389,11 @@ mod pose_resource_tests {
 
     #[test]
     fn bounded_dit_is_only_opt_in_for_the_single_shot_pose_cli() {
+        assert_eq!(pose_dit_regions(true, None).unwrap(), 1);
+        assert_eq!(pose_dit_regions(true, Some("2")).unwrap(), 2);
+        assert_eq!(pose_dit_regions(true, Some("3")).unwrap(), 3);
+        assert!(pose_dit_regions(true, Some("4")).is_err());
+        assert_eq!(pose_dit_regions(false, Some("3")).unwrap(), 1);
         let mut opts = HashMap::from([("pose-control", "pose"), ("pose-controlnet", "weights"),
             ("out", "new.mp4"), ("attention", "dense")]);
         assert!(!pose_bounded_dit(&opts, false, false).unwrap());

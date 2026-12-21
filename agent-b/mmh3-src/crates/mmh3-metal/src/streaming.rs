@@ -203,18 +203,21 @@ impl Stream {
     /// Before the first pass, trade prefetch for one recyclable weight region.
     pub(crate) fn serial_read_once(&mut self) {
         debug_assert!(self.settled.is_none() && self.regions == 0);
-        self.limit_to_one_uncached_region().expect("serial read is set before any pass");
+        self.limit_uncached_regions(1).expect("serial read is set before any pass");
     }
 
-    /// The same one-region policy works across repeated passes; source units are not changed.
-    pub(crate) fn limit_to_one_uncached_region(&mut self) -> Result<()> {
+    /// The bounded policy works across repeated passes; source units are not changed.
+    pub(crate) fn limit_uncached_regions(&mut self, regions: usize) -> Result<()> {
+        if !(1..=REGIONS).contains(&regions) {
+            return Err(Error::new("invalid number of uncached weight regions".into()));
+        }
         if self.settled.is_some() || self.loader.is_some() || self.regions != 0 {
             return Err(Error::new("set the bounded weight policy before the first pass".into()));
         }
         self.keep_none();
-        self.max_regions = 1;
+        self.max_regions = regions;
         self.require_uncached = true;
-        println!("{}: one weight region ({} bytes)", self.what, self.largest());
+        println!("{}: up to {} uncached weight regions ({} bytes each)", self.what, regions, self.largest());
         Ok(())
     }
 
@@ -509,41 +512,48 @@ fn bounded_dit_reuses_one_region_and_reads_exact_weight_bytes_each_pass() {
             Arrangement::Contiguous);
         layer
     });
-    let mut stream = Stream::new("DiT test", files.clone(), Vec::from(units), vec![0, 1]);
-    assert_eq!(stream.max_regions, REGIONS);
-    assert!(stream.keeps && !stream.require_uncached);
-    stream.limit_to_one_uncached_region().unwrap();
-    assert_eq!(stream.max_regions, 1);
-    assert!(!stream.keeps && stream.require_uncached);
-    stream.start().unwrap();
-    let mut baseline = UnitReader::new(&files).unwrap();
-    let mut address = None;
-    for _ in 0..4 {
-        for i in 0..stream.units.len() {
-            let region = stream.free_region().unwrap().unwrap();
-            assert!(stream.free_region().unwrap().is_none());
-            let weights = &stream.units[i];
-            let mut expected = vec![0u8; weights.bytes()];
-            baseline.read(weights, &mut expected).unwrap();
-            let loader = stream.loader.as_ref().unwrap();
-            loader.send(weights, region).unwrap();
-            let mut region = loader.answer().unwrap();
-            let bytes = Region::bytes_mut(&mut region).unwrap();
-            for tensor in weights.tensors() {
-                // Padding may retain a previous block's bytes. The production wrap
-                // exposes each tensor's declared byte range, not its inter-tensor padding.
-                let window = tensor.offset..tensor.offset + tensor.bytes();
-                assert_eq!(bytes[window.clone()], expected[window]);
+    for capacity in 1..=3 {
+        let mut stream = Stream::new("DiT test", files.clone(), Vec::from(units.clone()), vec![0, 1]);
+        assert_eq!(stream.max_regions, REGIONS);
+        assert!(stream.keeps && !stream.require_uncached);
+        assert!(stream.limit_uncached_regions(0).is_err());
+        assert!(stream.limit_uncached_regions(4).is_err());
+        stream.limit_uncached_regions(capacity).unwrap();
+        assert_eq!(stream.max_regions, capacity);
+        assert!(!stream.keeps && stream.require_uncached);
+        stream.start().unwrap();
+        let mut baseline = UnitReader::new(&files).unwrap();
+        let mut addresses = std::collections::HashSet::new();
+        let mut read_wait = Duration::ZERO;
+        for _ in 0..4 {
+            // Hold all regions as the loader/prefetch/compute queues would; none may be
+            // reused before the consumer returns ownership.
+            for slot in 0..capacity {
+                let region = stream.free_region().unwrap().unwrap();
+                stream.loader.as_ref().unwrap().send(&stream.units[slot % 2], region).unwrap();
             }
-            let actual = bytes.as_ptr();
-            assert_eq!(*address.get_or_insert(actual), actual);
-            // This is the ownership hand-off after a production unit's GPU buffers are gone.
-            stream.used.push_back(region);
+            assert!(stream.free_region().unwrap().is_none());
+            for slot in 0..capacity {
+                let weights = &stream.units[slot % 2];
+                let mut expected = vec![0u8; weights.bytes()];
+                baseline.read(weights, &mut expected).unwrap();
+                let start = Instant::now();
+                let mut region = stream.loader.as_ref().unwrap().answer().unwrap();
+                read_wait += start.elapsed();
+                let bytes = Region::bytes_mut(&mut region).unwrap();
+                for tensor in weights.tensors() {
+                    let window = tensor.offset..tensor.offset + tensor.bytes();
+                    assert_eq!(bytes[window.clone()], expected[window]);
+                }
+                addresses.insert(bytes.as_ptr());
+                stream.used.push_back(region);
+            }
         }
+        assert_eq!(stream.regions, capacity);
+        assert_eq!(addresses.len(), capacity);
+        assert!(stream.limit_uncached_regions(capacity).is_err());
+        eprintln!("CPU toy loader regions={capacity}: answer_wait={read_wait:?} (not GPU overlap)");
     }
-    assert_eq!(stream.regions, 1);
-    assert!(stream.limit_to_one_uncached_region().is_err());
-    drop(stream);
     drop(file);
     std::fs::remove_file(path).unwrap();
 }
