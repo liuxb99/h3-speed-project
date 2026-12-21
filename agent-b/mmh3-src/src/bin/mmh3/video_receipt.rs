@@ -125,3 +125,18 @@ fn managed_entry_rejects_unreceipted_or_incompatible_commands() {
     assert!(check_entry(true, Some("generate"), true, true).is_ok());
     assert!(check_entry(false, Some("generate"), false, false).is_ok());
 }
+
+/// Build policy cannot be removed by unsetting an environment variable.
+pub(super) const fn requires_managed_entry(marker: bool) -> bool {
+    cfg!(feature = "metal-managed-video") || marker
+}
+
+#[test]
+fn appliance_build_rejects_bare_video_without_runtime_marker() {
+    let managed = requires_managed_entry(false);
+    assert_eq!(managed, cfg!(feature = "metal-managed-video"));
+    for command in ["generate", "server", "worker", "image"] {
+        assert_eq!(check_entry(managed, Some(command), false, false).is_err(), managed);
+    }
+    assert!(check_entry(managed, Some("generate"), true, true).is_ok());
+}

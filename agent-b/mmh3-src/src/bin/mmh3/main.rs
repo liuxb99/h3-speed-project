@@ -81,7 +81,7 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "metal")]
     if let Err(err) = video_receipt::check_entry(
-        std::env::var_os("MMH3_DIRECTOR_REQUIRE_LEASE").is_some(),
+        video_receipt::requires_managed_entry(std::env::var_os("MMH3_DIRECTOR_REQUIRE_LEASE").is_some()),
         arguments.first().map(String::as_str),
         std::env::var_os("MMH3_DIRECTOR_RECEIPT_DIR").is_some(),
         std::env::var_os("MMH3_DIRECTOR_INTENT_SHA256").is_some(),
