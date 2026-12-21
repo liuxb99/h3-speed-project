@@ -134,6 +134,8 @@ unsafe extern "C" {
     fn mmh3_metal_release_idle(context: *mut c_void, output: *mut u64) -> i32;
     fn mmh3_metal_host_memory(output: *mut u64);
     fn mmh3_metal_physical_free_bytes() -> u64;
+    fn mmh3_metal_vm_counters(output: *mut u64);
+    fn mmh3_metal_footprint_peak() -> u64;
     fn mmh3_metal_alloc(context: *mut c_void, bytes: usize, data: *const c_void) -> *mut c_void;
     fn mmh3_metal_wrap(
         context: *mut c_void,
@@ -653,4 +655,19 @@ mod tests {
         }
         assert!(Region::bytes_mut(&mut region).is_some());
     }
+}
+
+/// Darwin snapshot: strict free (without speculative), file-backed, anonymous,
+/// wired and compressor physical bytes, followed by cumulative swap-out pages.
+pub fn vm_counters() -> [Option<u64>; 6] {
+    let mut counters = [u64::MAX; 6];
+    // Native call writes six values and does not retain the pointer.
+    unsafe { mmh3_metal_vm_counters(counters.as_mut_ptr()) };
+    counters.map(|n| (n != u64::MAX).then_some(n))
+}
+
+/// Lifetime process footprint peak from Darwin's task ledger.
+pub fn footprint_peak_bytes() -> Option<u64> {
+    let value = unsafe { mmh3_metal_footprint_peak() };
+    (value != u64::MAX).then_some(value)
 }

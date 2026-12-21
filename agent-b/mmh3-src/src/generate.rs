@@ -162,6 +162,10 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         }
     };
     let started = Instant::now();
+    #[cfg(feature = "metal")]
+    if std::env::var("MMH3_METAL_POSE_DYNAMIC_VETO").as_deref() == Ok("1") {
+        crate::metal::phase_memory("after_audio")?;
+    }
     output.write_audio(waveform)?;
     output.finish()?;
     println!(
@@ -346,6 +350,10 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         "took the audio from a worker in {:.1} s",
         started.elapsed().as_secs_f64()
     );
+    #[cfg(feature = "metal")]
+    if std::env::var("MMH3_METAL_POSE_DYNAMIC_VETO").as_deref() == Ok("1") {
+        crate::metal::phase_memory("after_audio")?;
+    }
     output.write_audio(waveform)?;
     output.finish()?;
     println!(
