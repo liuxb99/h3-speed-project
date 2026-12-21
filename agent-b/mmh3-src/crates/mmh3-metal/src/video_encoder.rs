@@ -63,6 +63,41 @@ fn float_bytes(values: &[f32]) -> Vec<u8> {
         .collect()
 }
 
+// Device::alloc synchronously copies its initial data into Metal storage. On little-endian
+// hosts (including Apple silicon), borrow the byte-exact source canvas for that call instead
+// of retaining a second CPU-sized canvas while the Metal copy is created.
+fn canvas_upload_bytes(values: &[f32]) -> std::borrow::Cow<'_, [u8]> {
+    #[cfg(target_endian = "little")]
+    {
+        // SAFETY: every f32 consists of four initialized bytes without padding. The returned
+        // byte slice is read-only, covers exactly the f32 slice, and borrows for its lifetime.
+        std::borrow::Cow::Borrowed(unsafe {
+            std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values))
+        })
+    }
+    #[cfg(target_endian = "big")]
+    {
+        std::borrow::Cow::Owned(float_bytes(values))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn canvas_upload_preserves_le_bytes_without_copy_on_little_endian() {
+    let inputs = [
+        0.0f32, -0.0, 1.0, 0.5, f32::MAX, -f32::MAX, f32::MIN_POSITIVE,
+        f32::from_bits(1), f32::from_bits(0x7fc0_073b),
+    ];
+    let bytes = canvas_upload_bytes(&inputs);
+    assert_eq!(bytes.as_ref(), float_bytes(&inputs));
+    assert!(canvas_upload_bytes(&[]).is_empty());
+    #[cfg(target_endian = "little")]
+    {
+        assert!(matches!(bytes, std::borrow::Cow::Borrowed(_)));
+        assert_eq!(bytes.as_ptr(), inputs.as_ptr().cast::<u8>());
+    }
+}
+
 fn load(file: &SafeTensors, name: &str) -> Result<Tensor> {
     let info = file
         .get(name)
@@ -452,9 +487,10 @@ impl MetalVideoEncoder {
                 pixels.len()
             )));
         }
-        let canvas = self
-            .device
-            .alloc(pixels.len() * 4, Some(&float_bytes(pixels)))?;
+        let canvas = {
+            let upload = canvas_upload_bytes(pixels);
+            self.device.alloc(upload.len(), Some(upload.as_ref()))?
+        };
         let rows = split_tiles(height, self.tile_size, self.tile_overlap_min);
         let columns = split_tiles(width, self.tile_size, self.tile_overlap_min);
         let (tile_height, tile_width) = (rows.length, columns.length);
