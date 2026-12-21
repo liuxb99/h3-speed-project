@@ -348,6 +348,13 @@ pub struct DeviceStats {
     pub gpu_busy_ns: u64,
 }
 
+static SHARED: Mutex<Option<Device>> = Mutex::new(None);
+
+/// Existing process-global context, without creating a device.
+pub fn existing_device() -> Option<Device> {
+    SHARED.lock().ok().and_then(|shared| shared.as_ref().cloned())
+}
+
 impl Device {
     pub fn supports_tensor_ops(&self) -> bool {
         // SAFETY: this device owns the live native context.
@@ -390,7 +397,6 @@ impl Device {
     /// process is also what lets a model outlive the thread that read it, so a machine asked for
     /// the same checkpoint twice reads it once.
     pub fn shared() -> Result<Self> {
-        static SHARED: Mutex<Option<Device>> = Mutex::new(None);
 
         let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
         match shared.as_ref() {

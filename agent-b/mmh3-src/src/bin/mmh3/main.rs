@@ -1,3 +1,5 @@
+#[cfg(feature = "metal")]
+mod video_receipt;
 use std::error::Error;
 use std::process::ExitCode;
 
@@ -78,6 +80,9 @@ answered and then failed ends the run.";
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result: Result<(), Box<dyn Error>> = match arguments.first().map(String::as_str) {
+        #[cfg(feature = "metal")]
+        Some("generate") => video_receipt::generate(&arguments[1..], USAGE),
+        #[cfg(not(feature = "metal"))]
         Some("generate") => mmh3::generate::run(&arguments[1..], USAGE),
         Some("image") => mmh3::image::run(&arguments[1..]),
         #[cfg(any(feature = "cuda", feature = "metal"))]
