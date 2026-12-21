@@ -801,6 +801,10 @@ fn encode_pose(
     drop(clip);
     drop(encoder);
     let encode_ms = encode_start.elapsed().as_secs_f64() * 1e3;
+    // A successful cache hit returns above without allocating a Pose VAE. Only drain
+    // reusable encode scratch after the encoder is gone; the latent is a host tensor.
+    // The existing Pose guard is evaluated again before loading PreparedControl.
+    crate::metal::phase_memory("after_pose_encode")?;
     if let Some((directory, pose, vae, key, target)) = &cache {
         pose.check()?;
         vae.check()?;
