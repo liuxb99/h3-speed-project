@@ -1,4 +1,7 @@
 //! Application-level selection and validation of the Metal backend.
+#[path = "metal_pose_admission.rs"]
+mod pose_admission;
+
 use crate::{
     cli::{option_float, option_number},
     models::{model_file, option_path},
@@ -239,14 +242,23 @@ pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let [rss, footprint, swap, pressure] = mmh3_metal::host_memory();
+    pose_admission::check(stage, None, None)?;
     let (metal_before, released, metal_after) = mmh3_metal::Device::shared()?.release_idle()?;
     let [rss_after, footprint_after, swap_after, pressure_after] = mmh3_metal::host_memory();
+    if std::env::var("MMH3_METAL_POSE_DYNAMIC_VETO").as_deref() == Ok("1") {
+        let (_, recommended) = mmh3_metal::memory_info()?;
+        pose_admission::check(stage, None, Some((metal_before, metal_after, u64::try_from(recommended)?, mmh3_metal::Device::shared()?.stats().peak_allocated_bytes)))?;
+    }
     eprintln!(
         "metal phase={stage} rss_bytes={rss:?}->{rss_after:?} physical_footprint_bytes={footprint:?}->{footprint_after:?} \
          metal_alloc_bytes={metal_before}->{metal_after} idle_released_bytes={released} \
          swap_used_bytes={swap:?}->{swap_after:?} pressure_level={pressure:?}->{pressure_after:?}"
     );
     Ok(())
+}
+
+pub(crate) fn observe_pose_boundary(stage: &str) -> Result<(), Box<dyn Error>> {
+    pose_admission::check(stage, None, None)
 }
 
 const GIB: u64 = 1 << 30;
@@ -277,6 +289,7 @@ pub(crate) fn pose_resource_guard(
     let free = mmh3_metal::physical_free_bytes();
     let [_, _, swap, pressure] = mmh3_metal::host_memory();
     pose_check_snapshot(required, free, swap, pressure)?;
+    pose_admission::check("hard_gate_passed", Some((f64::from(budget_gib) * GIB as f64).ceil() as u64), None)?;
     eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external governor, lease and Strata monitor still required");
     Ok(())
 }

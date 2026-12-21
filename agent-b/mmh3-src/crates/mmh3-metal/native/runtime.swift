@@ -838,3 +838,39 @@ func metalMatmul(
 func metalSupportsTensorOps(_ pointer: UnsafeMutableRawPointer) -> Bool {
     locked(pointer) { $0.fragmentLayout != .unknown }
 }
+
+@_cdecl("mmh3_metal_vm_counters")
+func metalVMCounters(_ out: UnsafeMutablePointer<UInt64>) {
+    let host = mach_host_self()
+    defer { mach_port_deallocate(mach_task_self_, host) }
+    var vm = vm_statistics64_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+    let fullCount = count
+    let status = withUnsafeMutablePointer(to: &vm) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            host_statistics64(host, HOST_VM_INFO64, $0, &count)
+        }
+    }
+    guard status == KERN_SUCCESS, count >= fullCount, vm.free_count >= vm.speculative_count else { return }
+    let page = UInt64(vm_kernel_page_size)
+    out[0] = UInt64(vm.free_count - vm.speculative_count) * page
+    out[1] = UInt64(vm.external_page_count) * page
+    out[2] = UInt64(vm.internal_page_count) * page
+    out[3] = UInt64(vm.wire_count) * page
+    out[4] = UInt64(vm.compressor_page_count) * page
+    out[5] = vm.swapouts
+}
+
+@_cdecl("mmh3_metal_footprint_peak")
+func metalFootprintPeak() -> UInt64 {
+    var vm = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let fullCount = count
+    let status = withUnsafeMutablePointer(to: &vm) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+        }
+    }
+    guard status == KERN_SUCCESS, count >= fullCount, vm.ledger_phys_footprint_peak > 0 else { return UInt64.max }
+    return UInt64(vm.ledger_phys_footprint_peak)
+}

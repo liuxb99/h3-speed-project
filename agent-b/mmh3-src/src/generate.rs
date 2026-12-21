@@ -162,6 +162,8 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         }
     };
     let started = Instant::now();
+    #[cfg(feature = "metal")]
+    crate::metal::observe_pose_boundary("after_audio")?;
     output.write_audio(waveform)?;
     output.finish()?;
     println!(
