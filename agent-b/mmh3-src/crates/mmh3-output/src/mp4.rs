@@ -163,7 +163,8 @@ impl<V: VideoEncoder, A: AudioEncoder> Mp4Session<V, A> {
     }
 }
 
-fn validate(spec: &MediaSpec, destination: &Path) -> Result<()> {
+/// Validate native MP4 shape and destination without constructing encoders.
+pub fn validate(spec: &MediaSpec, destination: &Path) -> Result<()> {
     spec.validate()?;
     u16::try_from(spec.width)?;
     u16::try_from(spec.height)?;

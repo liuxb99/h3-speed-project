@@ -78,7 +78,7 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
     let video_path = Path::new(options.get("out").ok_or(usage)?).to_path_buf();
     // Where the video goes is checked before this machine's cards are lent, so that a run that
     // could not write it starts no worker.
-    let (settings, mut output) = Settings::parse_then(&options, arguments, |settings| {
+    let (settings, (output, deferred_spec)) = Settings::parse_then(&options, arguments, |settings| {
         let spec = MediaSpec {
             width: settings.shape.width,
             height: settings.shape.height,
@@ -87,7 +87,19 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
             sample_rate: SAMPLE_RATE,
             channels: 2,
         };
-        crate::output::prepare(ffmpeg_arguments, spec, &video_path)
+        #[cfg(feature = "metal")]
+        if defer_pose_videotoolbox(
+            std::env::var("MMH3_METAL_POSE_DEFER_VT").as_deref() == Ok("1"),
+            options.contains_key("pose-control"),
+            ffmpeg_arguments.is_some(),
+            &video_path,
+        ) {
+            use mmh3_output::mp4::AudioEncoder;
+            mmh3_output::mp4::validate(&spec, &video_path)?;
+            mmh3_output::AacOutput.validate(&spec)?;
+            return Ok((None, Some(spec)));
+        }
+        Ok((Some(crate::output::prepare(ffmpeg_arguments, spec, &video_path)?), None))
     })?;
     #[cfg(feature = "metal")]
     crate::metal::phase_memory("before_sample")?;
@@ -107,6 +119,11 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
 
     #[cfg(feature = "metal")]
     crate::generation::guard_pose_cli(&options)?;
+    let mut output = match (output, deferred_spec) {
+        (Some(output), None) => output,
+        (None, Some(spec)) => crate::output::prepare(ffmpeg_arguments, spec, &video_path)?,
+        _ => return Err("invalid video output state".into()),
+    };
     match video {
         SampledVideo::Latent(video) => decode_video(&options, &settings, &video, &mut output)?,
         SampledVideo::Dwd(features) => {
@@ -356,4 +373,20 @@ pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Erro
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+#[cfg(feature = "metal")]
+fn defer_pose_videotoolbox(enabled: bool, pose: bool, ffmpeg: bool, output: &Path) -> bool {
+    enabled && pose && !ffmpeg
+        && output.extension().and_then(|x| x.to_str()).is_some_and(|x| x.eq_ignore_ascii_case("mp4"))
+}
+
+#[cfg(all(feature = "metal", test))]
+#[test]
+fn defer_pose_videotoolbox_is_opt_in_and_native_mp4_only() {
+    assert!(defer_pose_videotoolbox(true, true, false, Path::new("test.MP4")));
+    assert!(!defer_pose_videotoolbox(false, true, false, Path::new("test.mp4")));
+    assert!(!defer_pose_videotoolbox(true, false, false, Path::new("test.mp4")));
+    assert!(!defer_pose_videotoolbox(true, true, true, Path::new("test.mp4")));
+    assert!(!defer_pose_videotoolbox(true, true, false, Path::new("test.webm")));
 }
