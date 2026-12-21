@@ -79,6 +79,15 @@ answered and then failed ends the run.";
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "metal")]
+    if let Err(err) = video_receipt::check_entry(
+        std::env::var_os("MMH3_DIRECTOR_REQUIRE_LEASE").is_some(),
+        arguments.first().map(String::as_str),
+        std::env::var_os("MMH3_DIRECTOR_RECEIPT_DIR").is_some(),
+        std::env::var_os("MMH3_DIRECTOR_INTENT_SHA256").is_some(),
+    ) {
+        return mmh3::cli::exit_code(Err(err));
+    }
     let result: Result<(), Box<dyn Error>> = match arguments.first().map(String::as_str) {
         #[cfg(feature = "metal")]
         Some("generate") => video_receipt::generate(&arguments[1..], USAGE),

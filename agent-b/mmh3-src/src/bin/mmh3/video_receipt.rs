@@ -97,3 +97,31 @@ mod tests {
         assert!(evidence.contains("state=failure\nmetal_allocated_bytes=0\n"));
     }
 }
+
+/// Opt-in for a managed video executable invocation, not a system-wide lock.
+/// Environment contract belongs to the enrolled Director parent.
+pub(super) fn check_entry(
+    managed: bool, command: Option<&str>, receipt: bool, intent: bool,
+) -> Result<()> {
+    if managed && (command != Some("generate") || !receipt || !intent) {
+        return Err("managed Metal video mode requires one-shot Director receipt generation; server, worker, image and unmanaged CLI are not enrolled".into());
+    }
+    // Receipt inputs are never silently discarded in old server/worker/image.
+    if (receipt || intent) && (command != Some("generate") || !receipt || !intent) {
+        return Err("Director receipt inputs must both belong to one-shot generation".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn managed_entry_rejects_unreceipted_or_incompatible_commands() {
+    for cmd in [None, Some("server"), Some("worker"), Some("image")] {
+        assert!(check_entry(true, cmd, true, true).is_err());
+        assert!(check_entry(false, cmd, true, true).is_err());
+        assert!(check_entry(false, cmd, false, false).is_ok());
+    }
+    assert!(check_entry(true, Some("generate"), false, false).is_err());
+    assert!(check_entry(true, Some("generate"), true, false).is_err());
+    assert!(check_entry(true, Some("generate"), true, true).is_ok());
+    assert!(check_entry(false, Some("generate"), false, false).is_ok());
+}
