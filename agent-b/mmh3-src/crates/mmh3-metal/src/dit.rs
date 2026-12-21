@@ -339,12 +339,12 @@ impl MetalDit {
         Self::from_weights(weights, config, Some(stream))
     }
 
-    /// Select one uncached backing region and keep no streamed units between passes.
+    /// Select bounded uncached backing regions and keep no streamed units between passes.
     /// Call before the first forward, after any adapter has augmented the units.
-    pub fn bound_streaming_weights(&mut self) -> Result<()> {
+    pub fn bound_streaming_weights(&mut self, regions: usize) -> Result<()> {
         let stream = self.stream.as_mut()
             .ok_or_else(|| Error::new("bounded DiT requires streamed weights".into()))?;
-        stream.get_mut().limit_to_one_uncached_region()
+        stream.get_mut().limit_uncached_regions(regions)
     }
 
     fn from_weights(
