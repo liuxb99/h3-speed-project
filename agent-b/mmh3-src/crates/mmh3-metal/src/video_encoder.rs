@@ -408,7 +408,7 @@ impl MetalVideoEncoder {
                 "this encoder keeps the temporal taps of a clip".to_owned(),
             ));
         }
-        self.encode(&picture.data, 1, height, width)
+        self.encode(&picture.data, 1, height, width, false)
     }
 
     /// Encodes a clip `[frames, height, width, 3]` in [0, 1], height and width multiples of 16,
@@ -424,7 +424,7 @@ impl MetalVideoEncoder {
                 "this encoder keeps only the last temporal tap".to_owned(),
             ));
         }
-        self.encode(&clip.data, frames, height, width)
+        self.encode(&clip.data, frames, height, width, false)
     }
 
     /// Latent frames a clip of `frames` frames gives: five per group of seventeen, less the three
@@ -440,6 +440,7 @@ impl MetalVideoEncoder {
         frames: usize,
         height: usize,
         width: usize,
+        grouped_canvas: bool,
     ) -> Result<Posterior> {
         if !height.is_multiple_of(SPATIAL_RATIO) || !width.is_multiple_of(SPATIAL_RATIO) {
             return Err(Error::new(format!(
@@ -452,9 +453,8 @@ impl MetalVideoEncoder {
                 pixels.len()
             )));
         }
-        let canvas = self
-            .device
-            .alloc(pixels.len() * 4, Some(&float_bytes(pixels)))?;
+        let upload = |pixels: &[f32]| self.device.alloc(pixels.len() * 4, Some(&float_bytes(pixels)));
+        let full_canvas = (!grouped_canvas).then(|| upload(pixels)).transpose()?;
         let rows = split_tiles(height, self.tile_size, self.tile_overlap_min);
         let columns = split_tiles(width, self.tile_size, self.tile_overlap_min);
         let (tile_height, tile_width) = (rows.length, columns.length);
@@ -487,6 +487,18 @@ impl MetalVideoEncoder {
                 true => (last_frames, kept),
                 false => (clip_frames, tokens),
             };
+            let origin = clip * clip_frames;
+            let (group_canvas, canvas_frames, tile_frame) = if grouped_canvas {
+                let range = group_upload_range(origin, sequence_frames, frames)
+                    .ok_or_else(|| Error::new("invalid video encoder canvas group".into()))?;
+                let frame_values = height * width * 3;
+                let group = &pixels[range.start * frame_values..range.end * frame_values];
+                (Some(upload(group)?), range.len(), 0)
+            } else {
+                (None, frames, origin)
+            };
+            let canvas = group_canvas.as_ref().or(full_canvas.as_ref())
+                .ok_or_else(|| Error::new("missing video encoder canvas".into()))?;
             // Every tile of the clip is a sequence of its own, in the order blend_encoded_tiles
             // takes them.
             let sequences: Vec<[u32; 3]> =
@@ -494,7 +506,7 @@ impl MetalVideoEncoder {
                     .iter()
                     .flat_map(|&top| {
                         columns.starts.iter().map(move |&left| {
-                            [(clip * clip_frames) as u32, top as u32, left as u32]
+                            [tile_frame as u32, top as u32, left as u32]
                         })
                     })
                     .collect();
@@ -503,8 +515,8 @@ impl MetalVideoEncoder {
             let mut moments = Vec::with_capacity(tiles_per_clip * tile_values);
             for part in sequences.chunks(batch) {
                 let encoded = self.encode_tiles(
-                    &canvas,
-                    [frames, height, width],
+                    canvas,
+                    [canvas_frames, height, width],
                     sequence_frames,
                     part,
                     [tile_height, tile_width],
@@ -524,6 +536,9 @@ impl MetalVideoEncoder {
                         .map(|&pair| f16_to_f32(u16::from_le_bytes(pair))),
                 );
             }
+            // Each moments download has fenced the device. Release this group's uploaded
+            // canvas (not pool-backed) before a later group allocates another.
+            drop(group_canvas);
             for token in 0..clip_tokens {
                 let latent_frame = clip * tokens + token;
                 let frame: Vec<&[f32]> = moments
@@ -755,6 +770,68 @@ impl MetalVideoEncoder {
     }
 }
 
+/// The upload keeps only real frames. The existing Metal kernel clamps reads at the
+/// end of this range, which is the same as the global last-frame clamp for this group.
+fn group_upload_range(origin: usize, sequence_frames: usize, total_frames: usize) -> Option<std::ops::Range<usize>> {
+    let count = sequence_frames.min(total_frames.checked_sub(origin)?);
+    (count > 0).then(|| origin..origin + count)
+}
+
+fn checked_rgb_elements(frames: usize, height: usize, width: usize) -> Option<usize> {
+    if frames == 0 || height == 0 || width == 0 {
+        return None;
+    }
+    [frames, height, width, 3].into_iter().try_fold(1usize, usize::checked_mul)
+}
+
+#[cfg(test)]
+#[test]
+fn group_canvas_matches_global_rgb_taps_and_tile_overlap() {
+    assert_eq!(group_upload_range(0, 17, 0), None);
+    assert_eq!(group_upload_range(17, 0, 22), None);
+    assert_eq!(group_upload_range(23, 17, 22), None);
+    assert_eq!(checked_rgb_elements(0, 48, 48), None);
+    assert_eq!(checked_rgb_elements(124, usize::MAX, 48), None);
+    for frames in [5, 18, 22, 124] {
+        let (height, width) = (48, 48);
+        let rows = split_tiles(height, 32, 16);
+        let cols = split_tiles(width, 32, 16);
+        let frame_values = height * width * 3;
+        let pixels: Vec<u32> = (0..frames * frame_values).map(|i| (i as u32).wrapping_mul(2_654_435_761)).collect();
+        let clips = frames.div_ceil(CLIP_LENGTH);
+        let output_frames = MetalVideoEncoder::latent_frames(frames);
+        let last_tokens = output_frames - (clips - 1) * CHUNK_TOKENS;
+        let last_reads = (TEMPORAL_RATIO * (last_tokens - 1) + 1).min(CLIP_LENGTH);
+        let mut spatial_taps = 0;
+        for clip in 0..clips {
+            let origin = clip * CLIP_LENGTH;
+            let reads = if clip + 1 == clips { last_reads } else { CLIP_LENGTH };
+            let range = group_upload_range(origin, reads, frames).unwrap();
+            assert!(!range.is_empty() && range.len() <= CLIP_LENGTH);
+            let group = &pixels[range.start * frame_values..range.end * frame_values];
+            for &top in &rows.starts {
+                for &left in &cols.starts {
+                    spatial_taps += rows.length * cols.length;
+                    for t in 0..reads {
+                        for y in top..top + rows.length {
+                            for x in left..left + cols.length {
+                                let offset = (y * width + x) * 3;
+                                let old = (origin + t).min(frames - 1) * frame_values + offset;
+                                let new = t.min(range.len() - 1) * frame_values + offset;
+                                assert_eq!(old, range.start * frame_values + new);
+                                for c in 0..3 {
+                                    assert_eq!(pixels[old + c].to_le_bytes(), group[new + c].to_le_bytes());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(spatial_taps > clips * height * width);
+    }
+}
+
 /// The distinct VAE path for ControlNet's RGB canvas: normalized posterior mean without
 /// reference noise. The return tensor can be reused across diffusion steps and only with
 /// matching VAE and canvas/precision identity across requests.
@@ -762,14 +839,22 @@ pub fn encode_control_canvas(encoder: &MetalVideoEncoder, clip: &Tensor) -> Resu
     let [frames, height, width, 3] = clip.shape[..] else {
         return Err(Error::new("ControlNet canvas must be [frames, height, width, RGB]".into()));
     };
-    let elements = [frames, height, width, 3].into_iter().try_fold(1usize, usize::checked_mul);
+    let elements = checked_rgb_elements(frames, height, width);
     if frames < 5 || (frames - 5) % 17 != 0 || height == 0 || width == 0
         || height % 32 != 0 || width % 32 != 0 || elements != Some(clip.data.len())
         || clip.data.iter().any(|&v| !(0.0..=1.0).contains(&v))
     {
         return Err(Error::new("invalid finite RGB canvas for the ControlNet VAE".into()));
     }
-    let latent = encoder.encode_clip(clip)?.mean_latent();
+    let posterior = if std::env::var("MMH3_METAL_POSE_GROUP_CANVAS").as_deref() == Ok("1") {
+        if encoder.temporal != Temporal::Clip {
+            return Err(Error::new("this encoder keeps only the last temporal tap".to_owned()));
+        }
+        encoder.encode(&clip.data, frames, height, width, true)?
+    } else {
+        encoder.encode_clip(clip)?
+    };
+    let latent = posterior.mean_latent();
     let valid_shape = matches!(latent.shape[..], [c, t, h, w]
         if c > 0 && t == MetalVideoEncoder::latent_frames(frames) && h == height / 16 && w == width / 16);
     if !valid_shape || latent.data.iter().any(|v| !v.is_finite()) {
