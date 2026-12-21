@@ -291,6 +291,11 @@ impl MetalDit {
             Err(error) if error.is_out_of_memory() => {}
             result => return result,
         }
+        Self::load_streaming(file, prefix)
+    }
+
+    /// Bypass the fully resident attempt and use the same units as the fitting fallback.
+    pub fn load_streaming(file: &SafeTensors, prefix: &str) -> Result<Self> {
         let config = DitConfig::of(file, prefix)?;
         let mut files = Files::default();
         let mut units: Vec<Unit> = (0..config.refiner_layers)
@@ -332,6 +337,14 @@ impl MetalDit {
             .collect();
         let stream = Stream::new("DiT blocks", files, units, give_up);
         Self::from_weights(weights, config, Some(stream))
+    }
+
+    /// Select one uncached backing region and keep no streamed units between passes.
+    /// Call before the first forward, after any adapter has augmented the units.
+    pub fn bound_streaming_weights(&mut self) -> Result<()> {
+        let stream = self.stream.as_mut()
+            .ok_or_else(|| Error::new("bounded DiT requires streamed weights".into()))?;
+        stream.get_mut().limit_to_one_uncached_region()
     }
 
     fn from_weights(

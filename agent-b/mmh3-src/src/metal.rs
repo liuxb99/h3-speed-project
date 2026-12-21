@@ -114,7 +114,19 @@ pub fn load_dit(
     validate_step_options(options)?;
     let path = option_path(options, name, default_file)?;
     let started = std::time::Instant::now();
-    let mut dit = MetalDit::load_fitting(&SafeTensors::open(Path::new(&path))?, "")?;
+    let bounded = pose_bounded_dit(
+        options,
+        env_is("MMH3_METAL_POSE_BOUNDED_DIT", "1"),
+        crate::generation::keeps_models(),
+    )?;
+    let mut dit = {
+        let file = SafeTensors::open(Path::new(&path))?;
+        if bounded {
+            MetalDit::load_streaming(&file, "")?
+        } else {
+            MetalDit::load_fitting(&file, "")?
+        }
+    };
     let precision = linear_precision(options)?;
 
     dit.set_linear_precision(precision)?;
@@ -169,6 +181,10 @@ pub fn load_dit(
             option_float(options, "lora-strength", 1.0)?,
         )?;
         println!("added {count} LoRA adapters from {path}");
+    }
+
+    if bounded {
+        dit.bound_streaming_weights()?;
     }
 
     println!(
@@ -249,6 +265,27 @@ pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// Only the guarded, single-shot native Pose CLI may take this experimental loader.
+fn pose_bounded_dit(
+    options: &HashMap<&str, &str>,
+    enabled: bool,
+    keeps_models: bool,
+) -> Result<bool, Box<dyn Error>> {
+    if !enabled || !options.contains_key("pose-control") {
+        return Ok(false);
+    }
+    if keeps_models
+        || !options.contains_key("out")
+        || !options.contains_key("pose-controlnet")
+        || options.get("attention").copied() != Some("dense")
+        || ["worker", "local-worker", "devices", "dwd", "draft-steps"]
+            .into_iter().any(|key| options.contains_key(key))
+    {
+        return Err("bounded DiT requires an isolated dense single-shot Metal Pose CLI".into());
+    }
+    Ok(true)
+}
+
 const GIB: u64 = 1 << 30;
 const POSE_MAX_PROCESS_BUDGET_GIB: f32 = 23.0; // matches the prior isolated R81 cap
 const POSE_GUARD_BYTES: u64 = 8 * GIB;
@@ -323,6 +360,19 @@ fn pose_check_snapshot(
 #[cfg(test)]
 mod pose_resource_tests {
     use super::*;
+
+    #[test]
+    fn bounded_dit_is_only_opt_in_for_the_single_shot_pose_cli() {
+        let mut opts = HashMap::from([("pose-control", "pose"), ("pose-controlnet", "weights"),
+            ("out", "new.mp4"), ("attention", "dense")]);
+        assert!(!pose_bounded_dit(&opts, false, false).unwrap());
+        assert!(pose_bounded_dit(&opts, true, false).unwrap());
+        assert!(pose_bounded_dit(&opts, true, true).is_err());
+        opts.insert("worker", "localhost");
+        assert!(pose_bounded_dit(&opts, true, false).is_err());
+        opts.remove("pose-control");
+        assert!(!pose_bounded_dit(&opts, true, false).unwrap());
+    }
 
     #[test]
     fn raw_rgb_and_control_block_are_bounded_separately() {

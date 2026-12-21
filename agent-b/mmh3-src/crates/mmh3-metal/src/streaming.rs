@@ -203,10 +203,19 @@ impl Stream {
     /// Before the first pass, trade prefetch for one recyclable weight region.
     pub(crate) fn serial_read_once(&mut self) {
         debug_assert!(self.settled.is_none() && self.regions == 0);
+        self.limit_to_one_uncached_region().expect("serial read is set before any pass");
+    }
+
+    /// The same one-region policy works across repeated passes; source units are not changed.
+    pub(crate) fn limit_to_one_uncached_region(&mut self) -> Result<()> {
+        if self.settled.is_some() || self.loader.is_some() || self.regions != 0 {
+            return Err(Error::new("set the bounded weight policy before the first pass".into()));
+        }
         self.keep_none();
         self.max_regions = 1;
         self.require_uncached = true;
         println!("{}: one weight region ({} bytes)", self.what, self.largest());
+        Ok(())
     }
 
     /// Lets go of the units kept back.
@@ -476,4 +485,65 @@ impl Drop for Pass<'_> {
             self.take_back(index, Some(region));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn bounded_dit_reuses_one_region_and_reads_exact_weight_bytes_each_pass() {
+    // CPU-only: the same uncached reader, Unit layout, backing region allocator and
+    // recycling logic as production. It does not emulate Metal forwards.
+    let path = std::env::temp_dir().join(format!("mmh3-bounded-dit-{}", std::process::id()));
+    let mut header = br#"{"a":{"dtype":"U8","shape":[5],"data_offsets":[0,5]},"b":{"dtype":"U8","shape":[9],"data_offsets":[5,14]}}"#.to_vec();
+    header.resize(header.len().next_multiple_of(8), b' ');
+    let raw: Vec<u8> = (11..25).collect();
+    let mut file_bytes = (header.len() as u64).to_le_bytes().to_vec();
+    file_bytes.extend(header);
+    file_bytes.extend(&raw);
+    std::fs::write(&path, file_bytes).unwrap();
+    let file = SafeTensors::open(&path).unwrap();
+    let mut files = Files::default();
+    let units = ["a", "b"].map(|name| {
+        let info = file.get(name).unwrap();
+        let mut layer = unit(name);
+        layer.insert(name, info.dtype, info.shape.clone(), vec![files.piece(&file, info)],
+            Arrangement::Contiguous);
+        layer
+    });
+    let mut stream = Stream::new("DiT test", files.clone(), Vec::from(units), vec![0, 1]);
+    assert_eq!(stream.max_regions, REGIONS);
+    assert!(stream.keeps && !stream.require_uncached);
+    stream.limit_to_one_uncached_region().unwrap();
+    assert_eq!(stream.max_regions, 1);
+    assert!(!stream.keeps && stream.require_uncached);
+    stream.start().unwrap();
+    let mut baseline = UnitReader::new(&files).unwrap();
+    let mut address = None;
+    for _ in 0..4 {
+        for i in 0..stream.units.len() {
+            let region = stream.free_region().unwrap().unwrap();
+            assert!(stream.free_region().unwrap().is_none());
+            let weights = &stream.units[i];
+            let mut expected = vec![0u8; weights.bytes()];
+            baseline.read(weights, &mut expected).unwrap();
+            let loader = stream.loader.as_ref().unwrap();
+            loader.send(weights, region).unwrap();
+            let mut region = loader.answer().unwrap();
+            let bytes = Region::bytes_mut(&mut region).unwrap();
+            for tensor in weights.tensors() {
+                // Padding may retain a previous block's bytes. The production wrap
+                // exposes each tensor's declared byte range, not its inter-tensor padding.
+                let window = tensor.offset..tensor.offset + tensor.bytes();
+                assert_eq!(bytes[window.clone()], expected[window]);
+            }
+            let actual = bytes.as_ptr();
+            assert_eq!(*address.get_or_insert(actual), actual);
+            // This is the ownership hand-off after a production unit's GPU buffers are gone.
+            stream.used.push_back(region);
+        }
+    }
+    assert_eq!(stream.regions, 1);
+    assert!(stream.limit_to_one_uncached_region().is_err());
+    drop(stream);
+    drop(file);
+    std::fs::remove_file(path).unwrap();
 }
