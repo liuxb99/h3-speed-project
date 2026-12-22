@@ -199,6 +199,9 @@ private final class Context {
             do {
                 gpuBusyNs &+= try complete(command)
             } catch {
+                // This failed batch leaves inFlight without transferring its buffers
+                // to reusable. Remove the pool credit; Metal may still hold backing.
+                pooledBytes -= freed.reduce(0) { $0 + $1.length }
                 executionError = error
                 throw error
             }
