@@ -1084,7 +1084,14 @@ pub(crate) fn sample_video(
         )?)
     }).transpose()?;
     #[cfg(feature = "metal")]
-    drop(pose_latent);
+    {
+        drop(pose_latent);
+        if pose_control.is_some() {
+            // Fence ControlNet preparation and discard idle upload/projection scratch
+            // before DiT loads. PreparedControl still owns its live inputs.
+            crate::metal::phase_memory("after_controlnet_load")?;
+        }
+    }
     #[cfg(any(feature = "cuda", feature = "metal"))]
     let mut dit_key: Option<crate::resident::DitKey> = None;
     #[cfg(any(feature = "cuda", feature = "metal"))]
