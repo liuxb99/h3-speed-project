@@ -1,0 +1,23 @@
+# Mac 128 GiB Strata + H3 coexistence — read-only evidence, 2026-12-22
+
+Status: **BLOCKED_SAFETY / NOT_VERIFIED**. This is an evidence checkpoint, **not** authorization to run H3, reduce the hard gate, or restart Strata.
+
+## Direct measurements
+- Strata PID 53686, `vmmap -summary`: **physical footprint 35.7 GiB**, lifetime peak **39.4 GiB**; graphics IOAccelerator resident 25.9 GiB; mapped-file resident 21.1 GiB; process RSS about 54 GiB. The mapped-file resident, graphics, RSS and physical footprint are different accounting views and **must not be added**.
+- Mac has 128 GiB RAM. `meminfo --summary` observed cached files roughly 45–62 GiB, free roughly 3.8–5.7 GiB; these fluctuate with live activity. Cached files/inactive pages are **not guaranteed strict-free capacity**.
+- `vm.swapusage` used 1150.06 MiB in consecutive samples; cumulative `vm_stat` swapouts stayed 132563079 in sampled interval. This only proves no observed growth in that interval, not a full-workload safety bound.
+- `curl http://127.0.0.1:8080/` returned HTTP 200; no service stopped, no GPU work or model load initiated.
+
+## Existing native guard, not to weaken
+- `src/metal.rs`: `pose_headroom_bytes(23, 4_531_220_608)` = 23 GiB H3 budget + 4,531,220,608 checkpoint bytes + 1 GiB pool + 8 GiB guard = about **36.22 GiB strict free**. This is a conservative admission floor, **not a measured peak**.
+- `src/metal_pose_admission.rs`: dynamic veto uses strict free, swap used/out, compressor, physical footprint and Metal diagnostics. It is opt-in research-only and **not proof** of end-to-end production coverage.
+- `pose_resource_guard` still requires existing external governor/lease and Strata monitoring. Never use `GATE_BYPASSED`, forced cache purge, artificial cache credit, or changed expectations to claim PASS.
+
+## Durable acceptance contract
+1. Keep existing Strata 8080, four slots and existing context unchanged; preserve health/latency and never kill/restart it for H3.
+2. In existing Director/mmh3 native paths, establish a **per-phase upper bound** for host staging, Metal non-pool allocations, in-flight command buffers, ControlNet, TE, DiT and VAE; only credit deallocation after GPU fence plus independently observed release.
+3. Before any non-interruptible stage, require measured strict-free >= worst-case additional demand + external concurrent growth + guard; reject unknown/stale metrics. File cache, inactive, RSS and Metal recommendation are not free credit.
+4. Preserve the current 36.22 GiB hard admission floor until a separate reviewed change has actual phase peak, interruption/rollback and adversarial load evidence. No production switch on this research branch.
+5. After gated authorization, run **512x288 / 24 fps / 22 frames** R77 Pose through existing native Director lease; require playable MP4, actual Pose injection, Strata health and stable swapout, then test restart persistence. Input MP4 is not generated output.
+
+Next action: inspect existing native phase ledger and ownership/fence paths, then implement minimal bounded-lifetime fixes with regression tests in an isolated branch. **No H3 GPU generation performed here.**
