@@ -168,6 +168,57 @@ fn shard_error(error: ExchangeError) -> Error {
     Error::new(error.0)
 }
 
+// O2 only covers FC1/FC2 paths whose input is an ordinary Array. The fused
+// INT8 path keeps its existing prepacked representation (and is not measured
+// or claimed as chunked by this option).
+const FFN_CHUNK_ROWS_ENV: &str = "MMH3_METAL_FFN_CHUNK_ROWS";
+
+fn ffn_chunk_rows() -> Result<Option<std::num::NonZeroUsize>> {
+    match std::env::var(FFN_CHUNK_ROWS_ENV) {
+        Ok(value) => value.parse::<std::num::NonZeroUsize>().map(Some)
+            .map_err(|_| Error::new(format!("{FFN_CHUNK_ROWS_ENV} must be a positive row count"))),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) =>
+            Err(Error::new(format!("{FFN_CHUNK_ROWS_ENV} must be a positive row count"))),
+    }
+}
+
+fn ffn_row_tiles(
+    rows: usize,
+    chunk: std::num::NonZeroUsize,
+) -> Result<impl Iterator<Item = (usize, usize)>> {
+    if rows == 0 || u32::try_from(rows).is_err() {
+        return Err(Error::new("FFN row count does not fit the Metal row-copy index".into()));
+    }
+    let chunk = chunk.get();
+    Ok((0..rows).step_by(chunk).map(move |start| (start, chunk.min(rows - start))))
+}
+
+fn ffn_forward_rows(
+    input: &Array,
+    chunk: Option<std::num::NonZeroUsize>,
+    mut project: impl FnMut(&Array) -> Result<Array>,
+) -> Result<Array> {
+    let Some(chunk) = chunk.filter(|chunk| chunk.get() < input.rows) else {
+        return project(input);
+    };
+    let tiles = ffn_row_tiles(input.rows, chunk)?;
+    let mut output = Array::empty(input.device(), input.rows, input.cols)?;
+    for (start, rows) in tiles {
+        {
+            let part = input.slice(start, rows, 0, input.cols)?;
+            let projected = project(&part)?;
+            if projected.rows != rows {
+                return Err(Error::new("FFN projection changed its tile row count".into()));
+            }
+            projected.copy_rows_into(&mut output, start)?;
+        }
+        // Preserve the bound on queued tile scratch, just like tiled ControlNet skip.
+        input.device().synchronize()?;
+    }
+    Ok(output)
+}
+
 /// The DiT's blocks, the refiner's first and then the main ones, are its units, which a Mac without
 /// the room for all of them reads on the way. The refiner's go first, since they run only for a new
 /// prompt.
@@ -1352,6 +1403,12 @@ impl MetalDit {
                     && !w.contains(&format!("{p}.norm1.bias"))
                     && !w.contains(&format!("{p}.norm2.bias"))
             });
+        // Do not parse an unused flag for a fully fused, uncontrolled pass.
+        let ffn_chunk_rows = if !fused || active_control.is_some() {
+            ffn_chunk_rows()?
+        } else {
+            None
+        };
         let mut pending: Option<(Array, Array)> = None;
         let mut control_injections = 0usize;
         let mut control_wall = std::time::Duration::ZERO;
@@ -1436,7 +1493,9 @@ impl MetalDit {
                     Ok((updated, norm))
                 })?;
                 hidden = updated;
-                let mlp_out = profile::measure_synced(self.device(), &profile::MLP_FC1, || self.mlp(&norm, &p))?;
+                let mlp_out = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
+                    ffn_forward_rows(&norm, ffn_chunk_rows, |rows| self.mlp(rows, &p))
+                })?;
                 hidden = hidden.add_gated(&mlp_out, &m, &rows, 5)?;
             }
             if let Some(pass) = &mut pass {
@@ -1460,8 +1519,10 @@ impl MetalDit {
                         "", Some(&angles), None)?;
                     let current = current.add_gated(&attended, &m, &rows, 2)?;
                     let norm = cw.norm_modulate(&current, "norm2", c.norm_eps, (&m, &rows), 3, 4)?;
-                    let expanded = cw.linear(&norm, "mlp.fc1")?;
-                    let mlp = cw.linear_gated(&expanded, "mlp.fc2")?;
+                    let mlp = ffn_forward_rows(&norm, ffn_chunk_rows, |rows| {
+                        let expanded = cw.linear(rows, "mlp.fc1")?;
+                        cw.linear_gated(&expanded, "mlp.fc2")
+                    })?;
                     let current = current.add_gated(&mlp, &m, &rows, 5)?;
                     // The normal projection includes the after_proj bias.
                     let skip = cw.linear(&current, "after_proj")?;
@@ -1623,6 +1684,26 @@ impl MetalDit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ffn_row_tiles_are_ordered_bounded_and_include_final_row() {
+        for (rows, chunk) in [(15, 1), (15, 7), (15, 15), (15, 20), (1, 1), (1, usize::MAX)] {
+            let chunk = std::num::NonZeroUsize::new(chunk).unwrap();
+            let tiles: Vec<_> = ffn_row_tiles(rows, chunk).unwrap().collect();
+            let mut covered = 0;
+            for &(start, length) in &tiles {
+                assert_eq!(start, covered);
+                assert_eq!(length, chunk.get().min(rows - covered));
+                covered += length;
+            }
+            assert_eq!(covered, rows);
+        }
+        let one = std::num::NonZeroUsize::new(1).unwrap();
+        assert!(ffn_row_tiles(0, one).is_err());
+        if let Some(too_many_rows) = (u32::MAX as usize).checked_add(1) {
+            assert!(ffn_row_tiles(too_many_rows, one).is_err());
+        }
+    }
     use crate::shard::WholeExchange;
     use mmh3_core::shard::Shard;
     use std::path::Path;
