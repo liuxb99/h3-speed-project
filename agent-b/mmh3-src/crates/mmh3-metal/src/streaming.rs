@@ -359,6 +359,7 @@ impl Stream {
             next: 0,
             loading: VecDeque::new(),
             ready: HashMap::new(),
+            entered_transient: None,
         };
         pass.request()?;
         Ok(pass)
@@ -376,6 +377,18 @@ pub(crate) struct Pass<'a> {
     loading: VecDeque<usize>,
     /// Units read and not run yet.
     ready: HashMap<usize, Arc<Region>>,
+    /// Unit still held by Weights for this pass, but not deliberately resident.
+    entered_transient: Option<usize>,
+}
+
+/// Take the transient on normal leave only for the corresponding unit;
+/// pass-drop has no requested index and takes whatever remains.
+fn take_entered_transient(entered: &mut Option<usize>, index: Option<usize>) -> Option<usize> {
+    if index.is_none() || *entered == index {
+        entered.take()
+    } else {
+        None
+    }
 }
 
 impl Pass<'_> {
@@ -419,6 +432,9 @@ impl Pass<'_> {
 
     /// Brings `index`'s tensors to the device, before the work that reads them is encoded.
     pub(crate) fn enter(&mut self, index: usize) -> Result<()> {
+        if self.entered_transient.is_some() {
+            return Err(Error::new("previous transient weight unit has not been left".into()));
+        }
         if self.stream.loaded[index] {
             return Ok(());
         }
@@ -456,6 +472,7 @@ impl Pass<'_> {
             self.stream.loaded[index] = true;
         } else {
             self.stream.used.push_back(region);
+            self.entered_transient = Some(index);
         }
         self.weights.load_unit(buffers);
         self.request()
@@ -463,7 +480,11 @@ impl Pass<'_> {
 
     /// Lets go of `index`'s tensors. The work already encoded keeps their buffers until it is done.
     pub(crate) fn leave(&mut self, index: usize) {
-        if !self.stream.loaded[index] {
+        self.release_entered_transient(Some(index));
+    }
+
+    fn release_entered_transient(&mut self, index: Option<usize>) {
+        if let Some(index) = take_entered_transient(&mut self.entered_transient, index) {
             let unit = &self.stream.units[index];
             self.weights
                 .unload_unit(unit.tensors().iter().map(|tensor| tensor.name.as_str()));
@@ -475,6 +496,10 @@ impl Drop for Pass<'_> {
     /// Waits for the reads still under way, so that the next pass reads only its own answers, and
     /// takes back their regions. A read that failed leaves one to make again.
     fn drop(&mut self) {
+        // A failed block may leave before the explicit leave call. Release only
+        // the model's ownership: pending commands still retain their Metal buffers
+        // and used regions are not reusable until Region::unused says so.
+        self.release_entered_transient(None);
         while let Some(index) = self.loading.pop_front() {
             let loader = self
                 .stream
@@ -488,6 +513,20 @@ impl Drop for Pass<'_> {
             self.take_back(index, Some(region));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn transient_pass_ownership_is_taken_once_on_leave_or_drop() {
+    let mut never_entered = None;
+    assert_eq!(take_entered_transient(&mut never_entered, None), None);
+    let mut normally_entered = Some(2);
+    assert_eq!(take_entered_transient(&mut normally_entered, Some(1)), None);
+    assert_eq!(take_entered_transient(&mut normally_entered, Some(2)), Some(2));
+    assert_eq!(take_entered_transient(&mut normally_entered, None), None);
+    let mut early_return = Some(5);
+    assert_eq!(take_entered_transient(&mut early_return, None), Some(5));
+    assert_eq!(take_entered_transient(&mut early_return, None), None);
 }
 
 #[cfg(test)]
