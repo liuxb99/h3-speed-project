@@ -21,3 +21,9 @@ Status: **BLOCKED_SAFETY / NOT_VERIFIED**. This is an evidence checkpoint, **not
 5. After gated authorization, run **512x288 / 24 fps / 22 frames** R77 Pose through existing native Director lease; require playable MP4, actual Pose injection, Strata health and stable swapout, then test restart persistence. Input MP4 is not generated output.
 
 Next action: inspect existing native phase ledger and ownership/fence paths, then implement minimal bounded-lifetime fixes with regression tests in an isolated branch. **No H3 GPU generation performed here.**
+
+## 2026-12-22 live Mac free-memory recheck (no H3 generation)
+- With live R21 Qwen4exp Strata `strata-native` PID 57757 running, `vm_stat` reported physical free 44.481 GiB, then three sequential samples 44.385 / 44.400 / 44.409 GiB (16 KiB pages; free pages only). These samples exceed the existing 36.220 GiB strict-free floor **at measurement time only**.
+- `footprint 57757` reported ~30 GB process physical footprint, including ~26 GB IOAccelerator dirty and ~3288 MB large malloc; this is a separate view and must not be added to RSS or counted as H3 free credit. `memory_pressure -Q` reported system-wide free percentage 64%; this is NOT the strict-free metric.
+- Strata `/health` was loaded/healthy, swap used 1150.06 MiB; no live restart, forced purge, memory reservation, H3 Metal allocation or MP4 run occurred.
+- Admission remains **NOT_VERIFIED / BLOCKED_SAFETY** pending contemporaneous Director lease, governor, Strata supervisor, local phase guards and worst-case concurrent growth checks. A transient free-memory reading is not an H3 launch authorization. No thresholds changed.
