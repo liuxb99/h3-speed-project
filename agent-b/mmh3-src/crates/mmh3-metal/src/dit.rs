@@ -172,6 +172,8 @@ fn shard_error(error: ExchangeError) -> Error {
 // INT8 path keeps its existing prepacked representation (and is not measured
 // or claimed as chunked by this option).
 const FFN_CHUNK_ROWS_ENV: &str = "MMH3_METAL_FFN_CHUNK_ROWS";
+// Separate experiment until exact Metal parity is verified for packed FFN.
+const PACKED_FFN_CHUNK: &str = "MMH3_METAL_PACKED_FFN_CHUNK";
 
 fn ffn_chunk_rows() -> Result<Option<std::num::NonZeroUsize>> {
     match std::env::var(FFN_CHUNK_ROWS_ENV) {
@@ -1404,7 +1406,8 @@ impl MetalDit {
                     && !w.contains(&format!("{p}.norm2.bias"))
             });
         // Do not parse an unused flag for a fully fused, uncontrolled pass.
-        let ffn_chunk_rows = if !fused || active_control.is_some() {
+        let packed_ffn_chunk = fused && std::env::var(PACKED_FFN_CHUNK).as_deref() == Ok("1");
+        let ffn_chunk_rows = if !fused || active_control.is_some() || packed_ffn_chunk {
             ffn_chunk_rows()?
         } else {
             None
@@ -1458,15 +1461,42 @@ impl MetalDit {
                     )
                 })?;
                 hidden = updated.expect("a pass given a delta updates the residual");
-                let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
-                    w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
-                })?;
-                pending = Some((
+                let chunk = ffn_chunk_rows.filter(|chunk| packed_ffn_chunk && chunk.get() < hidden.rows);
+                let mlp_out = if let Some(chunk) = chunk {
+                    let tiles = ffn_row_tiles(hidden.rows, chunk)?;
+                    let mut output = Array::empty(self.device(), hidden.rows, hidden.cols)?;
+                    let fc1 = format!("{p}.mlp.fc1");
+                    let fc2 = format!("{p}.mlp.fc2");
+                    for (start, count) in tiles {
+                        {
+                            let packed_tile = packed.copy_row_tile(start, count)?;
+                            // Raw-row LoRA uses exactly the same rows before rotation.
+                            let normed_tile = normed.as_ref()
+                                .map(|rows| rows.slice(start, count, 0, rows.cols)).transpose()?;
+                            let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
+                                w.linear_prepacked(&packed_tile, normed_tile.as_ref(), &fc1)
+                            })?;
+                            let projected = profile::measure_synced(self.device(), &profile::MLP_FC2, || {
+                                w.linear_gated(&expanded, &fc2)
+                            })?;
+                            if projected.rows != count {
+                                return Err(Error::new("packed FFN projection changed its tile row count".into()));
+                            }
+                            projected.copy_rows_into(&mut output, start)?;
+                        }
+                        // Do not let command buffers accumulate retired packed/expanded tiles.
+                        self.device().synchronize()?;
+                    }
+                    output
+                } else {
+                    let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
+                        w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
+                    })?;
                     profile::measure_synced(self.device(), &profile::MLP_FC2, || {
                         w.linear_gated(&expanded, &format!("{p}.mlp.fc2"))
-                    })?,
-                    m,
-                ));
+                    })?
+                };
+                pending = Some((mlp_out, m));
             } else {
                 let norm = profile::measure_synced(self.device(), &profile::PRE_ATTN, || {
                     w.norm_modulate(&hidden, &format!("{p}.norm1"), c.norm_eps, (&m, &rows), 0, 1)

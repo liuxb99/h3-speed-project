@@ -1436,7 +1436,44 @@ pub(crate) struct PackedRows {
     precision: LinearPrecision,
 }
 
+fn packed_tile_cell_bytes(precision: LinearPrecision) -> Result<usize> {
+    match precision {
+        LinearPrecision::Int8 => Ok(1),
+        LinearPrecision::Fp16 | LinearPrecision::MpsFp16 => Ok(2),
+        _ => Err(Error::new("unsupported packed row precision".into())),
+    }
+}
+
+fn packed_tile_byte_range(
+    total_rows: usize, cols: usize, bytes_per_cell: usize, start: usize, rows: usize,
+) -> Result<(usize, usize)> {
+    let end_row = start.checked_add(rows).filter(|&end| rows != 0 && end <= total_rows)
+        .ok_or_else(|| Error::new("packed row tile outside the source".into()))?;
+    let row_bytes = cols.checked_mul(bytes_per_cell).filter(|&n| n != 0)
+        .ok_or_else(|| Error::new("packed row tile byte stride overflow".into()))?;
+    let end = end_row.checked_mul(row_bytes).filter(|&n| u32::try_from(n).is_ok())
+        .ok_or_else(|| Error::new("packed row tile exceeds Metal byte-copy bounds".into()))?;
+    let offset = start * row_bytes; // bounded by the checked, greater end
+    Ok((offset, end - offset))
+}
+
 impl PackedRows {
+    /// Copy existing contiguous rows and scales at their original precision,
+    /// without normalization, rotation, or quantization a second time.
+    pub(crate) fn copy_row_tile(&self, start: usize, rows: usize) -> Result<Self> {
+        let bytes_per_cell = packed_tile_cell_bytes(self.precision)?;
+        let (offset, bytes) =
+            packed_tile_byte_range(self.rows, self.cols, bytes_per_cell, start, rows)?;
+        let (scale_offset, scale_bytes) =
+            packed_tile_byte_range(self.rows, 1, std::mem::size_of::<f32>(), start, rows)?;
+        let device = self.scales.device();
+        let buffer = device.alloc(bytes, None)?;
+        let scales = Array::empty(device, rows, 1)?;
+        buffer.copy_range(&self.buffer, offset, 0, bytes)?;
+        scales.buffer.copy_range(&self.scales.buffer, scale_offset, 0, scale_bytes)?;
+        Ok(Self { buffer, scales, rows, cols: self.cols, precision: self.precision })
+    }
+
     /// Whether rows of `width` values at `precision` can be packed by `add_norm_pack`.
     pub(crate) fn fit(width: usize, precision: LinearPrecision) -> bool {
         precision != LinearPrecision::Fp32
@@ -1840,6 +1877,27 @@ pub(crate) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_row_tile_preserves_supported_precision_widths() {
+        assert_eq!(packed_tile_cell_bytes(LinearPrecision::Int8).unwrap(), 1);
+        let half = packed_tile_cell_bytes(LinearPrecision::Fp16).unwrap();
+        let mps_half = packed_tile_cell_bytes(LinearPrecision::MpsFp16).unwrap();
+        assert_eq!((half, mps_half), (2, 2));
+        assert_eq!(packed_tile_byte_range(15, 256, mps_half, 14, 1).unwrap(), (7168, 512));
+        assert!(packed_tile_cell_bytes(LinearPrecision::Fp32).is_err());
+    }
+
+    #[test]
+    fn packed_row_tile_byte_ranges_preserve_matching_values_and_scales() {
+        assert_eq!(packed_tile_byte_range(15, 256, 1, 7, 7).unwrap(), (1792, 1792));
+        assert_eq!(packed_tile_byte_range(15, 256, 2, 14, 1).unwrap(), (7168, 512));
+        assert_eq!(packed_tile_byte_range(15, 1, 4, 14, 1).unwrap(), (56, 4));
+        assert!(packed_tile_byte_range(15, 256, 1, 14, 2).is_err());
+        assert!(packed_tile_byte_range(15, 256, 1, 14, 0).is_err());
+        assert!(packed_tile_byte_range(usize::MAX, 256, 2, usize::MAX, 1).is_err());
+        assert!(packed_tile_byte_range(2, usize::MAX, 2, 0, 1).is_err());
+    }
     use mmh3_core::numeric::{f32_to_bf16, f32_to_f16};
 
     /// The fused pass gives what slicing the projection, normalizing, rotating and attending give
