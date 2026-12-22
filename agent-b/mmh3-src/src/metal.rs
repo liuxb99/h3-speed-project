@@ -344,6 +344,15 @@ pub(crate) fn pose_resource_guard(
     Ok(())
 }
 
+#[cfg(feature = "metal-managed-release-check")]
+#[doc(hidden)]
+pub fn managed_release_check_guard() -> Result<(), Box<dyn Error>> {
+    // Reuse the full reviewed video veto even though this fixed test loads no checkpoint.
+    let options = HashMap::from([("vram-budget", "23"), ("pose-rgb-budget-mib", "1664"),
+        ("pose-block-budget-mib", "1536")]);
+    pose_resource_guard(&options, 4_531_220_608)
+}
+
 fn pose_check_buffer_budgets(options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
     for (name, maximum) in [("pose-rgb-budget-mib", 1664), ("pose-block-budget-mib", 1536)] {
         let value = option_number(options, name, 0)?;
