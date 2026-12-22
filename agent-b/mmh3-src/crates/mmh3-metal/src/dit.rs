@@ -1413,7 +1413,7 @@ impl MetalDit {
             None
         };
         let mut pending: Option<(Array, Array)> = None;
-        let mut control_injections = 0usize;
+        let mut completed_control_layers = Vec::new();
         let mut control_wall = std::time::Duration::ZERO;
         for layer in 0..c.layers {
             let p = format!("blocks.{layer}");
@@ -1561,7 +1561,7 @@ impl MetalDit {
                     branch = Some(current);
                     // Drain before advancing to the next streamed branch block, analogous to a one-slot stream.
                     d.synchronize()?;
-                    control_injections += 1;
+                    completed_control_layers.push(layer);
                     control_wall += control_start.elapsed();
                 }
             }
@@ -1581,7 +1581,7 @@ impl MetalDit {
         }
 
         if active_control.is_some() {
-            eprintln!("Metal Pose sigma={:.6} injected_layers={} streamed_block_ms={:.2}", inputs.sigma, control_injections, control_wall.as_secs_f64() * 1e3);
+            eprintln!("Metal Pose sigma={:.6} injected_layers={} streamed_block_ms={:.2} completed_layers={:?}", inputs.sigma, completed_control_layers.len(), control_wall.as_secs_f64() * 1e3, completed_control_layers);
         }
         if profiling {
             // Drain the async queue so this step's GPU-busy delta is complete and the
