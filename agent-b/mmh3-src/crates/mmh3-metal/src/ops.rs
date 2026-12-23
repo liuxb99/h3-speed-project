@@ -10,6 +10,45 @@ pub struct Array {
     pub(crate) rows: usize,
     pub(crate) cols: usize,
 }
+
+/// Backend-neutral checkpoint layout on Metal: only packed bytes and FP8 block
+/// scales are resident. The same buffers may be reused across input batches.
+/// This is a fused reference product, not a claim of tensor-unit throughput.
+pub struct PackedNvfp4 {
+    packed: Buffer,
+    scales: Buffer,
+    outputs: usize,
+    inputs: usize,
+    global: f32,
+}
+
+impl PackedNvfp4 {
+    pub fn new(device: &Device, outputs: usize, inputs: usize, packed: &[u8],
+        scales: &[u8], global: f32) -> Result<Self> {
+        let layout = mmh3_core::nvfp4::Layout::new(outputs, inputs).map_err(Error::new)?;
+        let expected = outputs.checked_mul(layout.packed_row_bytes());
+        if expected != Some(packed.len()) || scales.len() != layout.scale_bytes()
+            || packed.len() > u32::MAX as usize || scales.len() > u32::MAX as usize
+            || inputs > u32::MAX as usize || outputs > u32::MAX as usize
+            || !global.is_finite() || global < 0. || global > f32::MAX / 448.
+            || scales.iter().any(|&s| s == 0x7f || s > 0x80) {
+            return Err(Error::new("invalid packed NVFP4 checkpoint matrix".into()));
+        }
+        Ok(Self { packed: device.alloc(packed.len(),Some(packed))?,
+            scales: device.alloc(scales.len(),Some(scales))?, outputs, inputs, global })
+    }
+
+    pub fn product(&self, a: &Array) -> Result<Array> {
+        if a.cols != self.inputs || !std::sync::Arc::ptr_eq(&a.device().0,&self.packed.0.device.0) {
+            return Err(Error::new("NVFP4 product shapes or devices differ".into()));
+        }
+        let out = Array::empty(a.device(),a.rows,self.outputs)?;
+        a.device().run("nvfp4_packed_product", &[&a.buffer,&self.packed,&self.scales,&out.buffer],
+            &[a.rows as u32,self.outputs as u32,self.inputs as u32,self.global.to_bits()],
+            out.len().div_ceil(8),true)?;
+        Ok(out)
+    }
+}
 pub(crate) struct RowMap {
     buffer: Buffer,
     len: usize,

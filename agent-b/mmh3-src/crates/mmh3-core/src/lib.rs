@@ -9,6 +9,7 @@ pub mod latent_upscaler;
 pub mod mapped_file;
 pub mod media;
 pub mod numeric;
+pub mod nvfp4;
 pub mod picture;
 pub mod random;
 pub mod safetensors;

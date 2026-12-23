@@ -1,5 +1,46 @@
 #include <metal_stdlib>
 using namespace metal;
+// NVFP4 checkpoint W4A32 reference product. One SIMD group per output,
+// packed weights and blocked FP8 scales read directly; no expanded weight buffer.
+inline float nvfp4_e2m1(uchar code) {
+    const float values[8] = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f};
+    float value = values[code & 7];
+    return (code & 8) ? -value : value;
+}
+inline float nvfp4_e4m3(uchar code) {
+    uint exponent = (code >> 3) & 15;
+    uint mantissa = code & 7;
+    float value = exponent == 0 ? float(mantissa) * (1.0f / 512.0f)
+                                : ldexp(1.0f + float(mantissa) * 0.125f, int(exponent) - 7);
+    return (code & 128) ? -value : value;
+}
+kernel void nvfp4_packed_product(device const float *a [[buffer(0)]],
+                                 device const uchar *weight [[buffer(1)]],
+                                 device const uchar *scale [[buffer(2)]],
+                                 device float *out [[buffer(3)]],
+                                 constant uint *p [[buffer(4)]],
+                                 uint group [[threadgroup_position_in_grid]],
+                                 uint sg [[simdgroup_index_in_threadgroup]],
+                                 uint lane [[thread_index_in_simdgroup]]) {
+    const uint m = p[0], n = p[1], k = p[2];
+    const uint element = group * 8 + sg;
+    if (element >= m * n) return;
+    const uint r = element / n, wrow = element % n;
+    const uint tiles = (k / 16 + 3) / 4;
+    const float global_scale = as_type<float>(p[3]);
+    float sum = 0.0f;
+    for (uint col = lane; col < k; col += 32) {
+        const uint block = col / 16;
+        const uint scale_index = ((wrow / 128) * tiles + block / 4) * 512
+            + (wrow % 32) * 16 + ((wrow % 128) / 32) * 4 + block % 4;
+        const uchar byte = weight[wrow * (k / 2) + col / 2];
+        const uchar code = (col & 1) ? (byte & 15) : (byte >> 4);
+        const float factor = nvfp4_e4m3(scale[scale_index]) * global_scale;
+        sum += a[r * k + col] * (nvfp4_e2m1(code) * factor);
+    }
+    sum = simd_sum(sum);
+    if (lane == 0) out[element] = sum;
+}
 float load_value(device const uchar *x, uint i, uint type) {
     if (type == 0)
         return ((device const float *)x)[i];
