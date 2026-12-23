@@ -402,8 +402,10 @@ pub(crate) fn pose_resource_guard(
         eprintln!("Metal measured 22f research envelope: actual 4 GiB native allocation cap; pressure, paging, footprint and 2 GiB observed reserve; no cache credit");
     } else if env_is("MMH3_METAL_PHASE_ADMISSION","1") {
         if !env_is("MMH3_METAL_POSE_DYNAMIC_VETO","1") {return Err("phase admission requires ongoing dynamic monitoring".into());}
-        pose_check_snapshot(20*GIB,free,swap,pressure)?;
-        eprintln!("Metal phase admission: 20 GiB initial reference; ongoing allocation, pressure, paging and footprint limits remain active");
+        // The user-authorized 20 GiB number is a reference, not a second
+        // hard gate. Native pressure/swap and bounded actual allocation remain mandatory.
+        pose_check_snapshot(0,free,swap,pressure)?;
+        eprintln!("Metal phase admission: initial strict_free={free:?}, reference_bytes={}; ongoing allocation, pressure, paging and footprint limits remain active",20*GIB);
     } else {
         pose_check_snapshot(required, free, swap, pressure)?;
         eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external resource safety checks still apply");
@@ -527,6 +529,14 @@ mod pose_resource_tests {
         assert!(pose_check_buffer_budgets(&options).is_err());
         options.remove("pose-rgb-budget-mib");
         assert!(pose_check_buffer_budgets(&options).is_err());
+    }
+
+    #[test]
+    fn phase_reference_is_not_fixed_free_veto_but_requires_native_health() {
+        assert!(pose_check_snapshot(0,Some(19*GIB),Some(GIB),Some(1)).is_ok());
+        assert!(pose_check_snapshot(0,None,Some(GIB),Some(1)).is_err());
+        assert!(pose_check_snapshot(0,Some(19*GIB),Some(GIB),Some(2)).is_err());
+        assert!(pose_check_snapshot(0,Some(19*GIB),Some(25*GIB),Some(1)).is_err());
     }
 
     #[test]

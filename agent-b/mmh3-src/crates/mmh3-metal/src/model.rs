@@ -1256,7 +1256,12 @@ impl Weights {
 
             let down = load(&info.name)?;
             let up = load(&format!("{PREFIX}{layer}.lora_B.weight"))?;
-            let alpha = load(&format!("{PREFIX}{layer}.alpha"))?;
+            let alpha_name = format!("{PREFIX}{layer}.alpha");
+            let alpha = if file.get(&alpha_name).is_some() {
+                Some(load(&alpha_name)?)
+            } else {
+                None
+            };
             let shape = self.shape(&format!("{layer}.weight"))?;
             if down.shape.len() != 2
                 || up.shape.len() != 2
@@ -1264,11 +1269,14 @@ impl Weights {
                 || down.shape[0] == 0
                 || down.shape[1] != shape[1]
                 || up.shape != [shape[0], down.shape[0]]
-                || alpha.data.len() != 1
-                || !alpha.data[0].is_finite()
+
             {
                 return Err(Error::new(format!("LoRA does not fit {layer}")));
             }
+
+            let scale = lora_adapter_scale(
+                file.metadata(), alpha.as_ref().map(|t|t.data.as_slice()), down.shape[0], strength
+            ).map_err(|msg| Error::new(format!("LoRA {layer}: {msg}")))?;
 
             if self.adapters.contains_key(layer) {
                 return Err(Error::new(format!("{layer} already has a LoRA")));
@@ -1280,7 +1288,7 @@ impl Weights {
                     &self.device,
                     (&down.data, down.shape[0], down.shape[1]),
                     (&up.data, up.shape[0], up.shape[1]),
-                    strength * alpha.data[0] / down.shape[0] as f32,
+                    scale,
                     self.device.supports_tensor_ops(),
                     self.is_int8(layer) && shape[1].is_multiple_of(256),
                 )?,
@@ -1290,6 +1298,21 @@ impl Weights {
         let count = adapters.len();
         self.adapters.extend(adapters);
         Ok(count)
+    }
+}
+
+// A converted Pika file contains no alpha tensors because alpha/rank has
+// already been folded into B. Require its explicit conversion metadata;
+// do not silently infer a missing alpha or apply it twice.
+fn lora_adapter_scale(metadata: &[(String,String)], alpha: Option<&[f32]>, rank: usize, strength: f32) -> std::result::Result<f32,&'static str> {
+    if rank==0 || !strength.is_finite() { return Err("invalid rank or strength"); }
+    let baked=metadata.iter().any(|(k,v)|k=="baked_scale" && v=="1.0")
+        && metadata.iter().any(|(k,v)|k=="converted_layout" && v=="comfyui_minimax_h3")
+        && metadata.iter().any(|(k,v)|k=="conversion" && v.contains("alpha folded into lora_B"));
+    match alpha {
+        Some([a]) if a.is_finite() && !baked => Ok(strength * a / rank as f32),
+        None if baked => Ok(strength),
+        _ => Err("missing, invalid or ambiguous alpha representation"),
     }
 }
 
@@ -1318,6 +1341,21 @@ fn gather_rows(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn baked_pika_alpha_is_not_applied_twice() {
+        let m = vec![
+            ("baked_scale".into(),"1.0".into()),
+            ("converted_layout".into(),"comfyui_minimax_h3".into()),
+            ("conversion".into(),"alpha folded into lora_B".into()),
+        ];
+        assert_eq!(super::lora_adapter_scale(&m,None,128,0.8),Ok(0.8));
+        assert!(super::lora_adapter_scale(&m,Some(&[128.]),128,1.).is_err());
+        assert!(super::lora_adapter_scale(&[],None,128,1.).is_err());
+        assert_eq!(super::lora_adapter_scale(&[],Some(&[8.]),128,1.),Ok(0.0625));
+        assert_eq!(super::lora_adapter_scale(&[],Some(&[24.]),384,1.),Ok(0.0625));
+    }
+
+
     #[test]
     fn uncached_block_checks_page_rounded_region_before_read() {
         let dir = std::env::temp_dir().join(format!("mmh3-budget-page-{}", std::process::id()));

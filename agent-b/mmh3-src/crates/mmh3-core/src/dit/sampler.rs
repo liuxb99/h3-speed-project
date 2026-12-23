@@ -45,6 +45,12 @@ impl Schedule {
         }
     }
 
+    /// Pika H3 Flex v1's six-step raw grid: 1000,750,500,250,100,40,0.
+    /// Both streams use the same raw grid but their own shifts.
+    pub fn pika6(shift_video: f32, shift_audio: f32) -> Self {
+        Self::retained(1001, &[0, 250, 500, 750, 900, 960, 1000], shift_video, shift_audio)
+    }
+
     /// The three steps TaoMate-H3's LoRA was distilled for: states 0, 16, 33 and 49 of the
     /// 50-point grid.
     pub fn taomate(shift_video: f32, shift_audio: f32) -> Self {
@@ -108,6 +114,8 @@ pub enum Sampler {
     /// The multistep rule of DMD-style students: the clean latent the step predicts, noised again
     /// with fresh noise to the next sigma.
     Renoise,
+    /// Deterministic second-order residual multistep (eta=0).
+    ResMultistep,
 }
 
 /// One Euler step: x ← x + (sigma_next − sigma) · v, where v is the flow velocity
@@ -133,6 +141,48 @@ pub fn renoise_step(
     }
 }
 
+/// Deterministic RES multistep, applied to the native flow velocity.
+/// The first and final steps use Euler; subsequent finite steps use the
+/// previous clean prediction. One previous latent per stream is retained.
+#[derive(Default)]
+pub struct ResMultistepState {
+    previous: Vec<f32>,
+    previous_sigma: Option<f32>,
+}
+
+impl ResMultistepState {
+    pub fn step(&mut self, x: &mut [f32], velocity: &[f32], sigma: f32, next: f32) -> Result<(), &'static str> {
+        if x.len()!=velocity.len() || !sigma.is_finite() || !next.is_finite()
+            || sigma<=0. || next<0. || next>=sigma || sigma>1.
+            || self.previous_sigma.is_some_and(|p|p<=sigma || self.previous.len()!=x.len()) {
+            return Err("invalid RES state or sigma grid");
+        }
+        let weights = if let Some(prev)=self.previous_sigma.filter(|_|next>0.) {
+            let h=(f64::from(sigma)/f64::from(next)).ln();
+            let c=(f64::from(sigma)/f64::from(prev)).ln()/h;
+            let phi1=(-h).exp_m1()/(-h);
+            let phi2=(phi1-1.)/(-h);
+            let b2=phi2/c;
+            let result=((-h).exp(),h*(phi1-b2),h*b2);
+            if !result.0.is_finite() || !result.1.is_finite() || !result.2.is_finite() {
+                return Err("nonfinite RES coefficients");
+            }
+            Some(result)
+        } else { None };
+        if self.previous_sigma.is_none() { self.previous.resize(x.len(),0.); }
+        for ((v,&slope),old) in x.iter_mut().zip(velocity).zip(&mut self.previous) {
+            let clean=*v-sigma*slope;
+            *v=match weights {
+                Some((r,b1,b2)) => (r*f64::from(*v)+b1*f64::from(clean)+b2*f64::from(*old)) as f32,
+                None => *v+(next-sigma)*slope,
+            };
+            *old=clean;
+        }
+        self.previous_sigma=Some(sigma);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,6 +197,31 @@ mod tests {
         }
         for (actual, expected) in schedule.audio.iter().zip(expected_audio) {
             assert!((actual - expected).abs() < 1e-4, "{:?}", schedule.audio);
+        }
+    }
+
+    #[test]
+    fn res_multistep_matches_independent_scalar_and_final_euler() {
+        let mut state=ResMultistepState::default();
+        let mut x=[1.];
+        state.step(&mut x,&[0.5],1.,0.75).unwrap();
+        assert!((x[0]-0.875).abs()<1e-6);
+        state.step(&mut x,&[-0.4],0.75,0.5).unwrap();
+        assert!((x[0]-1.14424568).abs()<1e-6);
+        state.step(&mut x,&[0.2],0.5,0.).unwrap();
+        assert!((x[0]-1.04424568).abs()<1e-6);
+        assert!(state.step(&mut x,&[1.],0.5,0.2).is_err());
+    }
+
+    #[test]
+    fn pika6_matches_verified_video_grid_and_audio_shift() {
+        let s = Schedule::pika6(12., 3.);
+        assert_eq!(s.steps(), 6);
+        for (actual, expected) in s.video.iter().zip([1.,0.972972989,0.923076928,0.8,0.57142857,0.33333333,0.]) {
+            assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+        }
+        for (actual, expected) in s.audio.iter().zip([1.,0.9,0.75,0.5,0.25,0.11111111,0.]) {
+            assert!((actual - expected).abs() < 1e-6);
         }
     }
 

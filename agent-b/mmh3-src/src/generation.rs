@@ -426,6 +426,29 @@ impl Settings {
                 }
                 Schedule::uniform(steps, shift_video, shift_audio)
             }
+            "lightx2v4" => {
+                if option_number(options, "steps", 4)? != 4
+                    || shift_video != 12.0 || shift_audio != 3.0
+                    || options.get("sampler").copied() != Some("res_multistep")
+                    || !options.contains_key("lora")
+                    || !options.contains_key("pose-control")
+                    || std::env::var("MMH3_METAL_POSE_RESEARCH").as_deref()!=Ok("1")
+                    || ["worker","local-worker","devices","dwd","draft-steps"].iter().any(|k|options.contains_key(k))
+                {
+                    return Err("lightx2v4 requires isolated four-step RES, shifts 12/3 and compatible LoRA".into());
+                }
+                Schedule::uniform(4, shift_video, shift_audio)
+            }
+            "pika6" => {
+                if option_number(options, "steps", 6)? != 6
+                    || shift_video != 12.0 || shift_audio != 3.0
+                    || options.get("sampler").copied() != Some("renoise")
+                    || !options.contains_key("lora")
+                {
+                    return Err("pika6 requires six steps, shifts 12/3, explicit renoise and a compatible Pika LoRA".into());
+                }
+                Schedule::pika6(shift_video, shift_audio)
+            }
             "taomate" => {
                 if options.contains_key("steps") {
                     return Err("--schedule taomate always runs 3 steps, leave out --steps".into());
@@ -446,14 +469,15 @@ impl Settings {
             }
             other => {
                 return Err(
-                    format!("--schedule must be uniform, taomate, pih3 or anyflow2, not {other}").into(),
+                    format!("--schedule must be uniform, lightx2v4, pika6, taomate, pih3 or anyflow2, not {other}").into(),
                 );
             }
         };
         let sampler = match options.get("sampler").copied().unwrap_or("euler") {
             "euler" => Sampler::Euler,
             "renoise" => Sampler::Renoise,
-            other => return Err(format!("--sampler must be euler or renoise, not {other}").into()),
+            "res_multistep" if options.get("schedule").copied()==Some("lightx2v4") => Sampler::ResMultistep,
+            other => return Err(format!("--sampler must be euler, renoise or isolated lightx2v4 res_multistep, not {other}").into()),
         };
         let pictures: Vec<(bool, mmh3_core::picture::Picture)> =
             [("first-frame", true), ("last-frame", false)]
@@ -921,9 +945,7 @@ pub(crate) fn sample_video(
             || settings.references.len()!=1 || !settings.keyframes.is_empty()
             || !settings.clips.is_empty() || !settings.sounds.is_empty() || keeps_models()
             || std::env::var("MMH3_METAL_POSE_RESEARCH").as_deref()!=Ok("1")
-        || option_number(options,"width",0).map_or(true,|v|v!=512)
-        || option_number(options,"height",0).map_or(true,|v|v!=288)
-        || option_number(options,"frames",0).map_or(true,|v|v!=22)
+        || !prepared_reference_canvas(option_number(options,"width",0)?, option_number(options,"height",0)?, option_number(options,"frames",0)?)
         || !options.contains_key("out")
         {return Err("prepared reference context requires exact single reference/prompt and isolated measured preview".into());}
         #[cfg(not(feature="metal"))]
@@ -1228,6 +1250,8 @@ pub(crate) fn sample_video(
 
     let sparse = sparse_attention(options, gated)?;
     let schedule = &settings.schedule;
+    let mut res_video=mmh3_core::dit::sampler::ResMultistepState::default();
+    let mut res_audio=mmh3_core::dit::sampler::ResMultistepState::default();
     prepare_after_prompt(&mut prepared_workers, &encoding_slots, options, dit_file);
     // A run with draft steps opens one session for them and another for the steps at full size,
     // since a session holds one shape. The connections to the workers carry over between them.
@@ -1396,6 +1420,9 @@ pub(crate) fn sample_video(
                 } else {
                     euler_step(&mut audio.data, &velocity.audio, sigma, sigma_next);
                 }
+            } else if settings.sampler == Sampler::ResMultistep {
+                res_video.step(&mut video.data, &velocity.video, schedule.video[step],schedule.video[step+1])?;
+                res_audio.step(&mut audio.data, &velocity.audio, schedule.audio[step],schedule.audio[step+1])?;
             } else if settings.sampler == Sampler::Renoise && step + 1 < steps {
                 let fresh = noise.samples(video.data.len());
                 renoise_step(
@@ -2309,6 +2336,24 @@ fn load_prepared_reference_latent(options:&HashMap<&str,&str>)->Result<Tensor,Bo
     if data.iter().any(|v|!v.is_finite()){return Err("prepared latent is nonfinite".into());}
     println!("verified prepared reference VAE latent [24,1,34,8], original seed43");
     Ok(Tensor::new(vec![24,1,34,8],data))
+}
+
+// Both exact 22-frame canvases are explicit isolated research cases.
+// The handoff still reconstructs the reference RGB, tokens, positions and
+// modalities and checks SHA; only matching reference geometry may reuse it.
+fn prepared_reference_canvas(w: usize,h: usize,f: usize)->bool {
+    f==22 && matches!((w,h),(512,288)|(1344,768))
+}
+
+#[cfg(test)]
+#[test]
+fn hd22_reference_canvas_preserves_measured_reference_geometry() {
+    use mmh3_core::picture::reference_size;
+    assert_eq!(reference_size(144,534,512,288),reference_size(144,534,1344,768));
+    assert_eq!(reference_size(144,534,1344,768),(128,544));
+    assert!(prepared_reference_canvas(1344,768,22));
+    assert!(!prepared_reference_canvas(1344,768,124));
+    assert!(!prepared_reference_canvas(960,544,22));
 }
 
 /// Verified local handoff from the already encoded text phase. The serialized token ids,
