@@ -1194,6 +1194,25 @@ impl Weights {
         )
     }
 
+    /// Actual owned buffer lengths: count, down, up, rotated int8, scales, fallback FP32 bytes.
+    /// Driver-rounded actual allocation is measured separately by the caller.
+    pub(crate) fn adapter_allocation_stats(&self)->[usize;6]{
+        let mut out=[0;6];
+        for adapter in self.adapters.values(){
+            out[0]+=1;
+            match adapter{
+                Adapter::Fp32{down,up,..}=>out[5]+=down.buffer.0.bytes+up.buffer.0.bytes,
+                Adapter::Fp16{down,up,rotated,..}=>{
+                    out[1]+=down.0.bytes;out[2]+=up.0.bytes;
+                    if let Some(rotated)=rotated{
+                        if let Ok((weights,scales))=rotated.as_weight(){out[3]+=weights.0.bytes;out[4]+=scales.buffer.0.bytes;}
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Adds the LoRA layers of `file` as adapters and returns how many there are.
     pub fn add_lora(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
         self.add_lora_with_reader(file, strength, None)

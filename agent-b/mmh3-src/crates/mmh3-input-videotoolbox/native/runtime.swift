@@ -407,11 +407,25 @@ func sha256FileDescriptor(_ fd: Int32, _ bytes: UnsafeMutablePointer<UInt8>) -> 
         if Darwin.fcntl(fd, F_NOCACHE, 1) != 0 {
             throw DecoderError.message("F_NOCACHE failed for Pose cache fingerprint")
         }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
-        try file.seek(toOffset: 0)
+        // Avoid a Foundation Data object per chunk (which can retain autoreleased
+        // pages for the entire native call). Reuse the same bounded POSIX read buffer.
+        if Darwin.lseek(fd, 0, SEEK_SET) < 0 {
+            throw DecoderError.message("seek failed for Pose cache fingerprint")
+        }
         var hash = SHA256()
-        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
-            hash.update(data: chunk)
+        var chunk = [UInt8](repeating: 0, count: 256 * 1024)
+        while true {
+            let received = chunk.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress, raw.count)
+            }
+            if received < 0 {
+                if errno == EINTR { continue }
+                throw DecoderError.message("read failed for Pose cache fingerprint")
+            }
+            if received == 0 { break }
+            chunk.withUnsafeBytes { raw in
+                hash.update(bufferPointer: UnsafeRawBufferPointer(start: raw.baseAddress, count: received))
+            }
         }
         for (index, byte) in hash.finalize().enumerated() {
             bytes[index] = byte

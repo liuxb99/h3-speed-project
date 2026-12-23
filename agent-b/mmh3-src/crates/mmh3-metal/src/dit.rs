@@ -245,6 +245,16 @@ enum BlockSparse<'a> {
     Veda(&'a VedaPass<'a>, usize),
 }
 
+// ControlNet sees transformer geometry and latent layout, not the final
+// per-step output head bank. AnyFlow2 materializes only these two grids
+// after PreparedControl is built from the same checkpoint header.
+fn controlnet_config_matches(prepared: &DitConfig, current: &DitConfig) -> bool {
+    let mut comparable = current.clone();
+    comparable.step_sigmas.clone_from(&prepared.step_sigmas);
+    comparable.audio_step_sigmas.clone_from(&prepared.audio_step_sigmas);
+    comparable == *prepared
+}
+
 // SOL keeps the video's packed rows in canvas order; the control branch's
 // projection and residual therefore have the original row mapping. Other
 // sparse methods are deliberately excluded until independently validated.
@@ -665,6 +675,8 @@ impl MetalDit {
     /// the same name, or add new ones, as they are, whatever the strength: that is a patch, such as
     /// FastH3's, which brings the VSA gates. Returns the number of layers with an adapter and of
     /// tensors replaced or added.
+    pub fn adapter_allocation_stats(&self)->[usize;6]{self.weights.adapter_allocation_stats()}
+
     pub fn add_lora(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
         self.add_lora_inner(file, strength, false)
     }
@@ -1208,10 +1220,10 @@ impl MetalDit {
         let w = &self.weights;
         let width = c.hidden;
         if let Some(control) = control {
-            if control.config != *c || control.target.as_slice() != inputs.video.shape
+            if !controlnet_config_matches(&control.config, c) || control.target.as_slice() != inputs.video.shape
                 || !controlled_attention_supported(sparse) || shard.is_some() || dwd
             {
-                return Err(Error::new("ControlNet requires matching local dense or SOL DiT and latent".into()));
+                return Err(Error::new(format!("ControlNet mismatch: geometry={} target={:?} actual={:?} local={} dense_or_sol={} dwd={}", controlnet_config_matches(&control.config,c), control.target, inputs.video.shape, shard.is_none(), controlled_attention_supported(sparse), dwd)));
             }
         }
         let active_control = control.and_then(|control| {
@@ -1746,6 +1758,28 @@ impl MetalDit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controlnet_config_ignores_only_output_head_grids() {
+        let header = DitConfig {
+            hidden: 5376, heads: 56, head_dim: 128, ffn: 14336, layers: 50,
+            refiner_layers: 2, text_dim: 5120, video_channels: 24, audio_channels: 8,
+            step_sigmas: vec![], audio_step_sigmas: vec![], adaln_rank: 256,
+            adaln_grid: 100, rope_frequencies: 16, norm_eps: 1e-6,
+        };
+        let mut loaded = header.clone();
+        loaded.step_sigmas = vec![1., 0.96774185, 0.9, 0.66666657];
+        loaded.audio_step_sigmas = vec![1., 0.8823529, 0.69230765, 0.33333322];
+        assert!(controlnet_config_matches(&header, &loaded));
+        loaded.video_channels += 1;
+        assert!(!controlnet_config_matches(&header, &loaded));
+        loaded.video_channels -= 1;
+        loaded.head_dim += 1;
+        assert!(!controlnet_config_matches(&header, &loaded));
+        loaded.head_dim -= 1;
+        loaded.norm_eps *= 2.;
+        assert!(!controlnet_config_matches(&header, &loaded));
+    }
 
     #[test]
     fn controlnet_attention_policy_keeps_canvas_order() {

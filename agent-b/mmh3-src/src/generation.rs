@@ -31,6 +31,12 @@ pub const OPTIONS: &[&str] = &[
     "prompt",
     "prompt-file",
     "context",
+    "prepared-reference-context",
+    "prepared-reference-input",
+    "prepared-reference-sha256",
+    "prepared-reference-latent",
+    "prepared-reference-latent-sha256",
+    "prepared-reference-vae-sha256",
     "models",
     "width",
     "height",
@@ -908,9 +914,34 @@ pub(crate) fn sample_video(
     let (mut prepared_workers, encoding_slots) =
         prepare_workers(settings, options, dit_file, prompt_on_worker);
 
+    let prepared_keys=["prepared-reference-context","prepared-reference-input","prepared-reference-sha256"];
+    let prepared_count=prepared_keys.iter().filter(|&&k|options.contains_key(k)).count();
+    if prepared_count!=0 {
+        if prepared_count!=3 || options.contains_key("context") || prompt.is_none()
+            || settings.references.len()!=1 || !settings.keyframes.is_empty()
+            || !settings.clips.is_empty() || !settings.sounds.is_empty() || keeps_models()
+            || std::env::var("MMH3_METAL_POSE_RESEARCH").as_deref()!=Ok("1")
+        || option_number(options,"width",0).map_or(true,|v|v!=512)
+        || option_number(options,"height",0).map_or(true,|v|v!=288)
+        || option_number(options,"frames",0).map_or(true,|v|v!=22)
+        || !options.contains_key("out")
+        {return Err("prepared reference context requires exact single reference/prompt and isolated measured preview".into());}
+        #[cfg(not(feature="metal"))]
+        return Err("prepared reference context is a local Metal preview research path".into());
+    }
+
     let encode_context = || -> Result<(Tensor, Vec<mmh3_core::dit::timestep::Modality>), String> {
         #[allow(unused_mut)]
         let mut context_modalities = Vec::new();
+        #[cfg(feature="metal")]
+        if prepared_count==3{
+            let (context,modalities)=load_prepared_reference_context(prompt.as_deref().unwrap(),&settings.references[0],
+                Path::new(options["prepared-reference-input"]),Path::new(options["prepared-reference-context"]),
+                options["prepared-reference-sha256"]).map_err(|e|e.to_string())?;
+            println!("verified prepared native INT8 reference context {} exact tokens, modalities reconstructed",context.shape[0]);
+            return Ok((context,modalities));
+        }
+
         let encode = || -> Result<Tensor, Box<dyn Error>> {
             Ok(match (prompt, options.get("context")) {
                 (Some(prompt), None) => {
@@ -1057,7 +1088,19 @@ pub(crate) fn sample_video(
         return Err("keyframes and references need a prompt, not --context".into());
     }
     #[cfg(any(feature = "cuda", feature = "metal"))]
-    let latents = encode_pictures(options, settings.seed, &pictures)?;
+    let latents = {
+        #[cfg(feature="metal")]
+        if ["prepared-reference-latent","prepared-reference-latent-sha256","prepared-reference-vae-sha256"].iter().any(|k|options.contains_key(k)){
+            if prepared_count!=3 || settings.seed!=43 || settings.references.len()!=1 || !settings.keyframes.is_empty(){
+                return Err("prepared reference latent requires exact verified context and measured seed43".into());
+            }
+            vec![load_prepared_reference_latent(options)?]
+        } else {
+            encode_pictures(options, settings.seed, &pictures)?
+        }
+        #[cfg(not(feature="metal"))]
+        {encode_pictures(options,settings.seed,&pictures)?}
+    };
     #[cfg(not(any(feature = "cuda", feature = "metal")))]
     let latents: Vec<Tensor> = Vec::new();
     #[cfg(any(feature = "cuda", feature = "metal"))]
@@ -1079,6 +1122,12 @@ pub(crate) fn sample_video(
     )?;
     #[cfg(not(any(feature = "cuda", feature = "metal")))]
     let soundtrack_latents: Vec<Tensor> = Vec::new();
+    #[cfg(feature="metal")]
+    if std::env::var("MMH3_METAL_MEASURED_22F").as_deref()==Ok("1") {
+        // The reference VAE has returned only its small latent. Fence/release
+        // its idle GPU scratch before admission of the independent Pose encoder.
+        crate::metal::phase_memory("after_reference_media")?;
+    }
     #[cfg(feature = "metal")]
     let pose_latent = pose_request.as_ref().filter(|request| request.active())
         .map(|request| encode_pose(request, options, settings.shape)).transpose()?;
@@ -2235,6 +2284,97 @@ fn pose_local_attention_policy_accepts_only_dense_or_sol() {
     assert!(PoseRequest::parse(&no_attention).is_err());
 }
 
+#[cfg(feature="metal")]
+fn load_prepared_reference_latent(options:&HashMap<&str,&str>)->Result<Tensor,Box<dyn Error>>{
+    use std::io::{Read,Seek,SeekFrom};
+    use std::os::unix::fs::MetadataExt;
+    let get=|k|options.get(k).copied().ok_or_else(||format!("missing {k}"));
+    let vae=video_vae_path(options)?;
+    let fingerprint=PoseFileFingerprint::new(Path::new(&vae))?;
+    if !fingerprint.hash.eq_ignore_ascii_case(get("prepared-reference-vae-sha256")?){
+        return Err("prepared reference latent VAE digest mismatch".into());
+    }
+    let mut f=std::fs::File::open(get("prepared-reference-latent")?)?;
+    let before=f.metadata()?;
+    const SIZE:usize=24*34*8*4;
+    if before.len()!=SIZE as u64 || !mmh3_input_videotoolbox::sha256_file(&f)?.eq_ignore_ascii_case(get("prepared-reference-latent-sha256")?){
+        return Err("prepared reference latent digest or shape mismatch".into());
+    }
+    f.seek(SeekFrom::Start(0))?;let mut bytes=Vec::new();f.read_to_end(&mut bytes)?;
+    let after=f.metadata()?;fingerprint.check()?;
+    if before.ino()!=after.ino() || before.len()!=after.len() || before.mtime()!=after.mtime() || before.mtime_nsec()!=after.mtime_nsec() || bytes.len()!=SIZE{
+        return Err("prepared latent changed during read".into());
+    }
+    let data:Vec<_>=bytes.chunks_exact(4).map(|v|f32::from_le_bytes(v.try_into().unwrap())).collect();
+    if data.iter().any(|v|!v.is_finite()){return Err("prepared latent is nonfinite".into());}
+    println!("verified prepared reference VAE latent [24,1,34,8], original seed43");
+    Ok(Tensor::new(vec![24,1,34,8],data))
+}
+
+/// Verified local handoff from the already encoded text phase. The serialized token ids,
+/// rotary positions, resized RGB and context digest must all match; existing generic
+/// --context-with-reference rejection remains unchanged. This helper does not manufacture
+/// vision conditioning or infer modalities from untrusted context shape.
+#[cfg(feature="metal")]
+fn load_prepared_reference_context(prompt:&str,picture:&mmh3_core::picture::Picture,input:&Path,context:&Path,expected_sha:&str)
+    ->Result<(Tensor,Vec<mmh3_core::dit::timestep::Modality>),Box<dyn Error>> {
+    use mmh3_core::tokenizer::Tokenizer;
+    use mmh3_core::vision::{PromptReference,VisionGrid,vision_prompt};
+    use std::io::{Read,Seek,SeekFrom};
+    use std::os::unix::fs::MetadataExt;
+    let (rw,rh)=(picture.width,picture.height);
+    if (rw,rh)!=(128,544){return Err("prepared preview context requires measured 128x544 reference".into());}
+    let grid=VisionGrid::for_picture(rh,rw);
+    let tokens=vision_prompt(&Tokenizer::h3(),prompt,&[PromptReference::Picture(grid)]);
+    if tokens.ids.len()!=421 || tokens.picture_starts.len()!=1{
+        return Err("prepared preview context requires measured 421-token prompt".into());
+    }
+    let mut evidence=Vec::new();
+    for v in [421u32,rw as u32,rh as u32,grid.width as u32,grid.height as u32,tokens.picture_starts[0]as u32,(tokens.picture_starts[0]+grid.tokens())as u32] {
+        evidence.extend_from_slice(&v.to_le_bytes());
+    }
+    for id in &tokens.ids{evidence.extend_from_slice(&id.to_le_bytes());}
+    for axis in 0..3{for p in &tokens.positions{evidence.extend_from_slice(&(p[axis]as f32).to_le_bytes());}}
+    evidence.extend_from_slice(&picture.pixels);
+    if std::fs::metadata(input)?.len()!=evidence.len()as u64 || std::fs::read(input)?!=evidence{
+        return Err("prepared reference input differs from exact tokens, positions or RGB".into());
+    }
+    let mut f=std::fs::File::open(context)?;
+    let before=f.metadata()?;
+    if before.len()!=421*5120*4 || expected_sha.len()!=64 || !expected_sha.bytes().all(|b|b.is_ascii_hexdigit()){
+        return Err("invalid prepared context length or digest".into());
+    }
+    let sha=mmh3_input_videotoolbox::sha256_file(&f)?;
+    if !sha.eq_ignore_ascii_case(expected_sha){return Err("prepared context SHA256 mismatch".into());}
+    f.seek(SeekFrom::Start(0))?;
+    let mut bytes=Vec::new();f.read_to_end(&mut bytes)?;
+    let after=f.metadata()?;
+    if before.ino()!=after.ino() || before.len()!=after.len() || before.mtime()!=after.mtime() || before.mtime_nsec()!=after.mtime_nsec() || bytes.len()!=421*5120*4{
+        return Err("prepared context changed during read".into());
+    }
+    let data:Vec<_>=bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
+    if data.iter().any(|v|!v.is_finite()){return Err("prepared context contains nonfinite values".into());}
+    Ok((Tensor::new(vec![421,5120],data),tokens.modalities))
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "exact local input and context from independently verified INT8 trace"]
+fn native_prepared_reference_context_checks_exact_input_and_digest(){
+    let picture=load_picture(Path::new(&std::env::var("MMH3_NVFP4_TEST_REF").unwrap())).unwrap().resize(128,544);
+    let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
+    let input=std::env::var("MMH3_PREPARED_INPUT").unwrap();
+    let context=std::env::var("MMH3_PREPARED_CONTEXT").unwrap();
+    let sha=std::env::var("MMH3_PREPARED_SHA").unwrap();
+    let (tensor,modalities)=load_prepared_reference_context(&prompt,&picture,Path::new(&input),Path::new(&context),&sha).unwrap();
+    assert_eq!(tensor.shape,[421,5120]);assert_eq!(modalities.len(),421);
+    assert!(load_prepared_reference_context("different prompt",&picture,Path::new(&input),Path::new(&context),&sha).is_err());
+    let mut changed=picture.clone();changed.pixels[0]^=1;
+    assert!(load_prepared_reference_context(&prompt,&changed,Path::new(&input),Path::new(&context),&sha).is_err());
+    assert!(load_prepared_reference_context(&prompt,&picture,Path::new(&input),Path::new(&context),&"0".repeat(64)).is_err());
+    println!("exact 421 token reference handoff, wrong RGB/token/digest rejected");
+}
+
 #[cfg(all(test, feature = "metal"))]
 #[test]
 #[ignore = "CPU-only oracle input export; does not test Metal quality"]
@@ -2519,4 +2659,132 @@ fn native_reference_norm_oracle() {
         let err=a.iter().zip(b).map(|(&a,&b)|(a-b).powi(2)).sum::<f64>();
         println!("actual_weight_gamma {norm} cosine={:.9} relative_l2={:.9}",xy/(xx*yy).sqrt(),(err/xx).sqrt());
     }
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "real existing video VAE and ODA same reference; only the 22-frame pipeline reference latent phase, no generation"]
+fn native_22f_reference_video_vae_phase() {
+    use mmh3_core::picture::reference_size;
+    let path=std::env::var("MMH3_NVFP4_TEST_REF").unwrap();
+    let picture=load_picture(Path::new(&path)).unwrap();
+    let (rw,rh)=reference_size(picture.width,picture.height,512,288);
+    assert_eq!((rw,rh),(128,544));
+    let input=picture.resize(rw,rh).to_tensor();
+    let model=std::env::var("MMH3_TEST_VIDEO_VAE").unwrap();
+    let prepared_out=std::env::var_os("MMH3_TEST_PREPARED_REF_LATENT");
+    let fingerprint=if prepared_out.is_some(){Some(PoseFileFingerprint::new(Path::new(&model)).unwrap())}else{None};
+    let options=std::collections::HashMap::from([("video-vae",model.as_str())]);
+    mmh3_metal::set_allocation_limit(4usize<<30);
+    let [_,_,swap0,pressure0]=mmh3_metal::host_memory();let outs0=mmh3_metal::vm_counters()[5];
+    assert_eq!(pressure0,Some(1));
+    let started=std::time::Instant::now();
+    let result=encode_pictures(&options,43,&[input]).unwrap();
+    assert_eq!(result.len(),1);
+    assert!(result[0].data.iter().all(|v|v.is_finite()));
+    if let Some(path)=prepared_out{
+        use std::io::Write;
+        assert_eq!(result[0].shape,[24,1,34,8]);
+        let mut file=std::io::BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(&path).unwrap());
+        for &v in &result[0].data{file.write_all(&v.to_le_bytes()).unwrap();}
+        file.flush().unwrap();drop(file);
+        let fingerprint=fingerprint.as_ref().unwrap();fingerprint.check().unwrap();
+        println!("prepared_reference_latent_sha={} vae_sha={}",mmh3_input_videotoolbox::sha256_file(&std::fs::File::open(path).unwrap()).unwrap(),fingerprint.hash);
+    }
+
+    let device=mmh3_metal::Device::shared().unwrap();
+    let receipt=device.release_idle().unwrap();
+    let [_,fp,swap,pressure]=mmh3_metal::host_memory();let outs=mmh3_metal::vm_counters()[5];
+    println!("reference_vae_phase shape={:?} elapsed_ms={} peak={} release={receipt:?} footprint={fp:?} swap={swap:?} pressure={pressure:?} outs={outs:?}",result[0].shape,started.elapsed().as_millis(),device.stats().peak_allocated_bytes);
+    assert!(matches!((pressure,swap,swap0,outs,outs0),(Some(1),Some(s),Some(s0),Some(o),Some(o0)) if s.saturating_sub(s0)<=512*(1<<20)&&o.saturating_sub(o0)<=16384));
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "low-resource native allocation proof; actual touched buffers, 128 MiB increments, no cache purge or model load"]
+fn native_measured_preview_capacity_probe() {
+    use mmh3_metal::{Device,ops::Array};
+    const GIB:usize=1<<30;
+    const STEP:usize=128<<20;
+    mmh3_metal::set_allocation_limit(4*GIB);
+    let dev=Device::shared().unwrap();
+    let [_,fp0,swap0,p0]=mmh3_metal::host_memory();
+    let [free0,cache0,_,_,comp0,outs0]=mmh3_metal::vm_counters();
+    assert_eq!(p0,Some(1));
+    let fp0=fp0.unwrap();let swap0=swap0.unwrap();let comp0=comp0.unwrap();let outs0=outs0.unwrap();
+    let mut touched=Vec::new();
+    println!("measured_probe_start free={free0:?} cache={cache0:?} footprint={fp0} swap={swap0} outs={outs0}");
+    // The next quantum plus a 256 MiB margin must already exist as real free pages.
+    // Never equate file-backed bytes with available capacity.
+    let check=||{
+        let [_,fp,swap,p]=mmh3_metal::host_memory();
+        let [free,cache,_,_,comp,outs]=mmh3_metal::vm_counters();
+        let valid=matches!((free,fp,swap,p,comp,outs),
+            (Some(f),Some(fp),Some(s),Some(1),Some(c),Some(o))
+            if f >= (STEP+(256<<20)) as u64 && fp.saturating_sub(fp0)<=4*GIB as u64
+            && s<=swap0 && o==outs0 && c.saturating_sub(comp0)<=256<<20);
+        (valid,free,cache,fp,p,swap,outs)
+    };
+    for step in 0..28 {
+        let (ok,free,cache,fp,pressure,swap,outs)=check();
+        if !ok {drop(touched);dev.synchronize().unwrap();let receipt=dev.release_idle().unwrap();
+            panic!("measured probe stopped before step={step}, free={free:?} cache={cache:?} fp={fp:?} pressure={pressure:?} swap={swap:?} outs={outs:?} release={receipt:?}");}
+        // fill_zero is an actual Metal dispatch and touches the entire buffer.
+        let a=Array::zeros(&dev,STEP/(4*4096),4096).unwrap();dev.synchronize().unwrap();touched.push(a);
+        let (ok,free,cache,fp,pressure,swap,outs)=check();
+        println!("measured_probe step={} held_bytes={} free={free:?} cache={cache:?} footprint={fp:?} pressure={pressure:?} swap={swap:?} outs={outs:?} metal_peak={}",step+1,(step+1)*STEP,dev.stats().peak_allocated_bytes);
+        if !ok {drop(touched);dev.synchronize().unwrap();let receipt=dev.release_idle().unwrap();panic!("measured probe stopped after step={} release={receipt:?}",step+1);}
+    }
+    let peak_fp=mmh3_metal::host_memory()[1].unwrap();
+    drop(touched);dev.synchronize().unwrap();let receipt=dev.release_idle().unwrap();
+    let (ok,free,cache,fp,pressure,swap,outs)=check();
+    println!("measured_probe_release held_bytes={} actual_footprint_delta={} receipt={receipt:?} free={free:?} cache={cache:?} footprint={fp:?} pressure={pressure:?} swap={swap:?} outs={outs:?}",28*STEP,peak_fp.saturating_sub(fp0));
+    assert!(ok,"post-release resource change was adverse");
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "native existing 22f control VAE stage only; uses original verified pose-cache key and writer, no DiT"]
+fn native_22f_pose_precache() {
+    use mmh3_core::{generation::{GenerationShape,FPS},controlnet::MetalPoseCacheKey};
+    use mmh3_metal::video_encoder::{MetalVideoEncoder,Temporal,DEFAULT_TILE_SIZE,DEFAULT_TILE_OVERLAP_MIN,encode_control_canvas};
+    let pose=PoseFileFingerprint::new(Path::new(&std::env::var("MMH3_TEST_POSE_VIDEO").unwrap())).unwrap();
+    let vae=PoseFileFingerprint::new(Path::new(&std::env::var("MMH3_TEST_VIDEO_VAE").unwrap())).unwrap();
+    let dir=std::path::PathBuf::from(std::env::var_os("MMH3_TEST_POSE_CACHE").unwrap()).canonicalize().unwrap();
+    assert!(dir.is_dir());
+    let shape=GenerationShape::new(512,288,22).unwrap();
+    let grid=shape.video_latent_shape().try_into().unwrap();
+    let key=MetalPoseCacheKey::new(&pose.hash,&vae.hash,[shape.frames,shape.height,shape.width,FPS],grid).unwrap();
+    let target=dir.join(format!("{}.safetensors",key.cache_key()));
+    assert!(!target.exists());
+    mmh3_metal::set_allocation_limit(4usize<<30);
+    let [_,_,swap0,p0]=mmh3_metal::host_memory();let outs0=mmh3_metal::vm_counters()[5];assert_eq!(p0,Some(1));
+    let started=std::time::Instant::now();
+    let clip=crate::video::load_control_canvas(&pose.path,shape.frames,shape.height,shape.width,FPS,96<<20).unwrap();
+    let file=SafeTensors::open(&vae.path).unwrap();
+    let encoder=MetalVideoEncoder::load(&file,Temporal::Clip,DEFAULT_TILE_SIZE,DEFAULT_TILE_OVERLAP_MIN).unwrap();
+    let latent=encode_control_canvas(&encoder,&clip).unwrap();
+    drop(clip);drop(encoder);drop(file);
+    let dev=mmh3_metal::Device::shared().unwrap();let receipt=dev.release_idle().unwrap();
+    let [_,fp,swap,pressure]=mmh3_metal::host_memory();let outs=mmh3_metal::vm_counters()[5];
+    assert!(matches!((pressure,swap,swap0,outs,outs0),(Some(1),Some(s),Some(s0),Some(o),Some(o0)) if s.saturating_sub(s0)<=512*(1<<20)&&o.saturating_sub(o0)<=16384));
+    pose.check().unwrap();vae.check().unwrap();
+    publish_pose_cache(&dir,&target,&key,&latent).unwrap();
+    let read=key.read(&SafeTensors::open(&target).unwrap()).unwrap();
+    assert_eq!(latent.shape,read.shape);assert_eq!(latent.data,read.data);
+    println!("native_pose_precache elapsed_ms={} peak={} release={receipt:?} footprint={fp:?} swapout={outs:?} latent={:?}",started.elapsed().as_millis(),dev.stats().peak_allocated_bytes,read.shape);
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "existing verified 2.6GB VAE hash memory test, no GPU/model load"]
+fn native_vae_fingerprint_memory_receipt(){
+    let path=std::env::var("MMH3_TEST_VIDEO_VAE").unwrap();
+    let before=mmh3_metal::host_memory()[1].unwrap();
+    let started=std::time::Instant::now();
+    let fingerprint=PoseFileFingerprint::new(Path::new(&path)).unwrap();
+    let after=mmh3_metal::host_memory()[1].unwrap();let peak=mmh3_metal::footprint_peak_bytes().unwrap();
+    assert_eq!(fingerprint.hash,std::env::var("MMH3_TEST_VAE_SHA").unwrap());
+    println!("uncached VAE fingerprint sha={} elapsed_ms={} footprint={before}->{after} lifetime_peak={peak}",fingerprint.hash,started.elapsed().as_millis());
+    assert!(after.saturating_sub(before)<64*(1<<20),"fingerprint retains more than 64 MiB");
 }

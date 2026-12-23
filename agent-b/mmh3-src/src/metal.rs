@@ -182,12 +182,28 @@ pub fn load_dit(
     if let Some(path) = model_file(options, "lora", &["loras"])? {
         let file = SafeTensors::open(Path::new(&path))?;
         let strength = option_float(options, "lora-strength", 1.0)?;
+        let probe=env_is("MMH3_METAL_LORA_PROBE","1");
+        let start_lora=std::time::Instant::now();
+        let before=if probe{
+            dit.device().synchronize()?;
+            let (free,capacity)=mmh3_metal::memory_info()?;
+            Some((capacity.saturating_sub(free),mmh3_metal::allocated_bytes(),mmh3_metal::host_memory()[1]))
+        }else{None};
         let count = if bounded {
             dit.add_lora_uncached(&file, strength)?
         } else {
             dit.add_lora(&file, strength)?
         };
         println!("added {count} LoRA adapters from {path}");
+        if let Some((actual0,logical0,fp0))=before{
+            dit.device().synchronize()?;
+            let(free,capacity)=mmh3_metal::memory_info()?;
+            let actual=capacity.saturating_sub(free);
+            println!("lora_actual count={count} elapsed_ms={} metal_actual={actual0}->{actual} logical={logical0}->{} footprint={fp0:?}->{:?} peak={} representations={:?}",
+                start_lora.elapsed().as_millis(),mmh3_metal::allocated_bytes(),mmh3_metal::host_memory()[1],
+                dit.device().stats().peak_allocated_bytes,dit.adapter_allocation_stats());
+        }
+
     }
 
     if bounded {
@@ -262,9 +278,28 @@ pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     let [rss, footprint, swap, pressure] = mmh3_metal::host_memory();
-    pose_admission::check(stage, None, None)?;
-    let (metal_before, released, metal_after) = mmh3_metal::Device::shared()?.release_idle()?;
-    let [rss_after, footprint_after, swap_after, pressure_after] = mmh3_metal::host_memory();
+    let measured=env_is("MMH3_METAL_MEASURED_22F","1");
+    // Release idle ownership even on a low-free boundary; adverse health/paging
+    // remains a veto. No model load or cache purge occurs between the two checks.
+    let before=if measured {pose_admission::check_before_release(stage)}else{pose_admission::check(stage,None,None)};
+    if !measured {before?;return trim_and_check_phase(stage,rss,footprint,swap,pressure);}
+    let (metal_before,released,metal_after)=mmh3_metal::Device::shared()?.release_idle()?;
+    #[cfg(target_os="macos")]
+    let host_released={
+        unsafe extern "C" {fn malloc_zone_pressure_relief(zone:*mut std::ffi::c_void,goal:usize)->usize;}
+        // Public Darwin malloc API, NULL selects current-process zones only.
+        // It is not a system cache flush or a claim of physical bytes gained.
+        unsafe {malloc_zone_pressure_relief(std::ptr::null_mut(),0)}
+    };
+    #[cfg(not(target_os="macos"))]
+    let host_released=0usize;
+    for _ in 0..4 {
+        if mmh3_metal::physical_free_bytes().is_some_and(|n|n>=2*GIB){break;}
+        std::thread::sleep(std::time::Duration::from_millis(125));
+    }
+    eprintln!("measured_preview own idle phase release stage={stage} host_allocator_reported_bytes={host_released}");
+    before?;
+    let [rss_after, footprint_after, swap_after, pressure_after]=mmh3_metal::host_memory();
     if std::env::var("MMH3_METAL_POSE_DYNAMIC_VETO").as_deref() == Ok("1") {
         let (_, recommended) = mmh3_metal::memory_info()?;
         pose_admission::check(stage, None, Some((metal_before, metal_after, u64::try_from(recommended)?, mmh3_metal::Device::shared()?.stats().peak_allocated_bytes)))?;
@@ -274,6 +309,17 @@ pub(crate) fn phase_memory(stage: &str) -> Result<(), Box<dyn Error>> {
          metal_alloc_bytes={metal_before}->{metal_after} idle_released_bytes={released} \
          swap_used_bytes={swap:?}->{swap_after:?} pressure_level={pressure:?}->{pressure_after:?}"
     );
+    Ok(())
+}
+
+fn trim_and_check_phase(stage:&str,rss:Option<u64>,footprint:Option<u64>,swap:Option<u64>,pressure:Option<u64>)->Result<(),Box<dyn Error>> {
+    let (metal_before,released,metal_after)=mmh3_metal::Device::shared()?.release_idle()?;
+    let [rss_after,footprint_after,swap_after,pressure_after]=mmh3_metal::host_memory();
+    if std::env::var("MMH3_METAL_POSE_DYNAMIC_VETO").as_deref()==Ok("1"){
+        let (_,recommended)=mmh3_metal::memory_info()?;
+        pose_admission::check(stage,None,Some((metal_before,metal_after,u64::try_from(recommended)?,mmh3_metal::Device::shared()?.stats().peak_allocated_bytes)))?;
+    }
+    eprintln!("metal phase={stage} rss_bytes={rss:?}->{rss_after:?} physical_footprint_bytes={footprint:?}->{footprint_after:?} metal_alloc_bytes={metal_before}->{metal_after} idle_released_bytes={released} swap_used_bytes={swap:?}->{swap_after:?} pressure_level={pressure:?}->{pressure_after:?}");
     Ok(())
 }
 
@@ -339,11 +385,30 @@ pub(crate) fn pose_resource_guard(
     pose_check_buffer_budgets(options)?;
     let budget_gib = option_float(options, "vram-budget", 0.0)?;
     let required = pose_headroom_bytes(budget_gib, checkpoint_bytes)?;
+    if pose_admission::initialized()? {
+        let cap=(f64::from(budget_gib)*GIB as f64).ceil()as u64;
+        let block=option_number(options,"pose-block-budget-mib",0)? as u64*(1<<20);
+        return pose_admission::check_running(cap,block);
+    }
     let free = mmh3_metal::physical_free_bytes();
     let [_, _, swap, pressure] = mmh3_metal::host_memory();
-    pose_check_snapshot(required, free, swap, pressure)?;
+    let measured=env_is("MMH3_METAL_MEASURED_22F","1");
+    if measured {
+        // Research-only, stricter actual process envelope. Never expands the formal
+        // 124-frame envelope or treats unidentified file-backed pages as capacity.
+        measured_preview_policy(options,budget_gib,env_is("MMH3_METAL_POSE_DYNAMIC_VETO","1"))?;
+        pose_check_snapshot(2*GIB,free,swap,pressure)?;
+        mmh3_metal::set_allocation_limit(4usize<<30);
+        eprintln!("Metal measured 22f research envelope: actual 4 GiB native allocation cap; pressure, paging, footprint and 2 GiB observed reserve; no cache credit");
+    } else if env_is("MMH3_METAL_PHASE_ADMISSION","1") {
+        if !env_is("MMH3_METAL_POSE_DYNAMIC_VETO","1") {return Err("phase admission requires ongoing dynamic monitoring".into());}
+        pose_check_snapshot(20*GIB,free,swap,pressure)?;
+        eprintln!("Metal phase admission: 20 GiB initial reference; ongoing allocation, pressure, paging and footprint limits remain active");
+    } else {
+        pose_check_snapshot(required, free, swap, pressure)?;
+        eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external resource safety checks still apply");
+    }
     pose_admission::check("hard_gate_passed", Some((f64::from(budget_gib) * GIB as f64).ceil() as u64), None)?;
-    eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external governor, lease and Strata monitor still required");
     Ok(())
 }
 
@@ -354,6 +419,25 @@ pub fn managed_release_check_guard() -> Result<(), Box<dyn Error>> {
     let options = HashMap::from([("vram-budget", "23"), ("pose-rgb-budget-mib", "1664"),
         ("pose-block-budget-mib", "1536")]);
     pose_resource_guard(&options, 4_531_220_608)
+}
+
+// The only alternative admission envelope is a small native preview matching
+// the measured 421-token INT8 / reference-VAE experiments. The original formal
+// guard and 23 GiB cap remain unchanged. No default/fallback is relaxed.
+fn measured_preview_policy(options:&HashMap<&str,&str>,budget:f32,dynamic:bool)->Result<(),Box<dyn Error>>{
+    if !dynamic || budget!=4.0
+        || option_number(options,"width",0)?!=512
+        || option_number(options,"height",0)?!=288
+        || option_number(options,"frames",0)?!=22
+        || !options.contains_key("out")
+        || !options.contains_key("pose-control")
+        || !options.contains_key("pose-controlnet")
+        || !matches!(options.get("attention").copied(),Some("dense"|"sol"))
+        || ["worker","local-worker","devices","dwd","draft-steps"].into_iter().any(|k|options.contains_key(k))
+        || option_number(options,"pose-rgb-budget-mib",0)?>96
+        || option_number(options,"pose-block-budget-mib",0)?>768
+    {return Err("measured preview envelope requires exact isolated 512x288x22, 4 GiB cap and dynamic veto".into());}
+    Ok(())
 }
 
 fn pose_check_buffer_budgets(options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
@@ -398,6 +482,16 @@ fn pose_check_snapshot(
 #[cfg(test)]
 mod pose_resource_tests {
     use super::*;
+
+    #[test]
+    fn measured_preview_never_applies_to_formal_or_unbounded_jobs(){
+        let mut options=HashMap::from([("width","512"),("height","288"),("frames","22"),("out","new.mp4"),("pose-control","pose"),("pose-controlnet","checkpoint"),("attention","sol"),("pose-rgb-budget-mib","96"),("pose-block-budget-mib","768")]);
+        assert!(measured_preview_policy(&options,4.,true).is_ok());
+        assert!(measured_preview_policy(&options,23.,true).is_err());
+        assert!(measured_preview_policy(&options,4.,false).is_err());
+        options.insert("frames","124");assert!(measured_preview_policy(&options,4.,true).is_err());
+        options.insert("frames","22");options.insert("worker","any");assert!(measured_preview_policy(&options,4.,true).is_err());
+    }
 
     #[test]
     fn bounded_dit_is_only_opt_in_for_the_single_shot_pose_cli() {
