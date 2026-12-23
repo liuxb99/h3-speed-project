@@ -365,7 +365,7 @@ impl MetalTextEncoder {
     /// states after the listed layers.
     pub fn encode(&self, ids: &[u32], capture: &[usize]) -> Result<TextEncoding> {
         let positions: Vec<[usize; 3]> = (0..ids.len()).map(|position| [position; 3]).collect();
-        self.encode_positions(ids, &positions, &[], capture)
+        self.encode_positions(ids, &positions, &[], capture, None)
     }
 
     /// Encodes a prompt with the embeddings of its pictures, in order: the pictures' rows take
@@ -376,6 +376,27 @@ impl MetalTextEncoder {
         prompt: &VisionPrompt,
         pictures: &[VisionEmbeddings],
         capture: &[usize],
+    ) -> Result<TextEncoding> {
+        self.encode_prompt_impl(prompt,pictures,capture,None)
+    }
+
+    /// Explicit research path: use a matching, bounded INT8 checkpoint for a bounded number of final
+    /// transformer tail (at most eight blocks). All prior layers, embedding and vision remain the packed model.
+    pub fn encode_prompt_with_final_layer(
+        &self, prompt: &VisionPrompt, pictures: &[VisionEmbeddings], capture: &[usize],
+        final_layer: &Self, final_blocks: usize,
+    ) -> Result<TextEncoding> {
+        if final_blocks==0 || final_blocks>self.layers.min(8) || !self.nvfp4 || final_layer.nvfp4 || self.stream.is_none() || final_layer.stream.is_none()
+            || (self.hidden,self.layers,self.heads,self.kv_heads)!=(final_layer.hidden,final_layer.layers,final_layer.heads,final_layer.kv_heads)
+            || self.weights.shape(EMBEDDING)? != final_layer.weights.shape(EMBEDDING)? {
+            return Err(Error::new("final-layer override requires matching bounded packed and INT8 encoders".into()));
+        }
+        self.encode_prompt_impl(prompt,pictures,capture,Some((final_layer,final_blocks)))
+    }
+
+    fn encode_prompt_impl(
+        &self, prompt: &VisionPrompt, pictures: &[VisionEmbeddings], capture: &[usize],
+        final_layer: Option<(&Self,usize)>,
     ) -> Result<TextEncoding> {
         if pictures.len() != prompt.picture_starts.len() {
             return Err(Error::new(format!(
@@ -390,7 +411,7 @@ impl MetalTextEncoder {
             .copied()
             .zip(pictures)
             .collect();
-        self.encode_positions(&prompt.ids, &prompt.positions, &pictures, capture)
+        self.encode_positions(&prompt.ids, &prompt.positions, &pictures, capture, final_layer)
     }
 
     fn encode_positions(
@@ -399,6 +420,7 @@ impl MetalTextEncoder {
         positions: &[[usize; 3]],
         pictures: &[(usize, &VisionEmbeddings)],
         capture: &[usize],
+        final_layer: Option<(&Self,usize)>,
     ) -> Result<TextEncoding> {
         let w = &self.weights;
         let vocabulary = w.shape(EMBEDDING)?[0];
@@ -442,10 +464,14 @@ impl MetalTextEncoder {
             &Self::rope_angles(positions),
         )?;
         let mut layers = Vec::new();
-        let mut pass = stream
-            .as_mut()
-            .map(|stream| stream.pass(w, 0..self.layers))
-            .transpose()?;
+        let early_end=self.layers-final_layer.map_or(0,|(_,count)|count);
+        let final_layer=final_layer.map(|(encoder,_)|encoder);
+        let mut pass = stream.as_mut().map(|stream| stream.pass(w, 0..early_end)).transpose()?;
+        let mut final_stream=final_layer.and_then(|e|e.stream.as_ref()).map(RefCell::borrow_mut);
+        if let (Some(e),Some(s))=(final_layer,final_stream.as_mut()) {
+            let ffn=e.weights.shape("layers.0.mlp.gate_up_proj.weight")?[0]/2;
+            s.settle(&e.weights,ids.len()*(self.hidden*64+ffn*16))?;
+        }
 
         // Optional native phase probe for explicit one-shot encoder validation.
         // Memory pressure and actual change in paging are observed, never an
@@ -455,13 +481,19 @@ impl MetalTextEncoder {
         let swapouts_start=if probe {crate::vm_counters()[5]} else {None};
 
         for layer in 0..self.layers {
-            if let Some(pass) = &mut pass {
-                pass.enter(layer)?;
-            }
+            let chosen=final_layer.filter(|_|layer>=early_end);
+            if chosen.is_some() && layer==early_end{drop(pass.take());w.device.synchronize()?;}
+            let mut last_pass=match (chosen,final_stream.as_mut()) {
+                (Some(e),Some(s))=>Some(s.pass(&e.weights,layer..layer+1)?),
+                _=>None,
+            };
+            if let Some(p)=last_pass.as_mut(){p.enter(layer)?;} else if let Some(p)=pass.as_mut(){p.enter(layer)?;}
+            let packed=chosen.map_or(self.nvfp4,|e|e.nvfp4);
+            let w=chosen.map_or(w,|e|&e.weights);
             let p = format!("layers.{layer}");
             let normalized = w.norm(&hidden, &format!("{p}.input_layernorm"), 1e-6)?;
             // The queries, the keys and the values side by side, from one product.
-            let qkv = if self.nvfp4 {
+            let qkv = if packed {
                 Array::concat(&[
                     w.linear(&normalized,&format!("{p}.self_attn.q_proj"))?,
                     w.linear(&normalized,&format!("{p}.self_attn.k_proj"))?,
@@ -496,14 +528,12 @@ impl MetalTextEncoder {
             )?)?;
             let normalized = w.norm(&hidden, &format!("{p}.post_attention_layernorm"), 1e-6)?;
             // The gate and up halves from one product, gated as the down projection packs them.
-            let gate_up = if self.nvfp4 {Array::concat(&[
+            let gate_up = if packed {Array::concat(&[
                 w.linear(&normalized,&format!("{p}.mlp.gate_proj"))?,
                 w.linear(&normalized,&format!("{p}.mlp.up_proj"))?,
             ], true)?}else{w.linear(&normalized, &format!("{p}.mlp.gate_up_proj"))?};
             hidden = hidden.add(&w.linear_gated(&gate_up, &format!("{p}.mlp.down_proj"))?)?;
-            if let Some(pass) = &mut pass {
-                pass.leave(layer);
-            }
+            if let Some(p)=last_pass.as_mut(){p.leave(layer);} else if let Some(p)=pass.as_mut(){p.leave(layer);}
 
             if probe {
                 w.device.synchronize()?;

@@ -2304,7 +2304,15 @@ fn native_reference_encoder_nvfp4_vs_int8() {
         let released=dev.release_idle().unwrap();
         println!("tier={tier} vision_owner_dropped idle_pool_receipt={released:?}");
         assert_eq!(mmh3_metal::host_memory()[3],Some(1),"memory pressure not normal after vision encoding");
-        let encoding=text.encode_prompt(&prompt,&[ref_embeddings],&[0,9,19,29,39,49]).unwrap();
+        let blocks=std::env::var("MMH3_NVFP4_TEST_LAST_LAYER_INT8").ok().map(|v|v.parse::<usize>().unwrap()).unwrap_or(0);
+        let captures=[0,9,19,29,39,40,41,42,43,44,45,46,47,48,49];
+        let encoding=if tier==1 && blocks!=0 {
+            let last_file=SafeTensors::open(Path::new(&paths[0])).unwrap();
+            let mut last=MetalTextEncoder::load_bounded(&last_file).unwrap();
+            last.read_once();last.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();
+            println!("mixed_precision=INT8_final_blocks={blocks}");
+            text.encode_prompt_with_final_layer(&prompt,&[ref_embeddings],&captures,&last,blocks).unwrap()
+        }else{text.encode_prompt(&prompt,&[ref_embeddings],&captures).unwrap()};
         layer_values.push(encoding.layers);
         let context=encoding.context;
         assert_eq!(context.shape,[421,5120]);assert!(context.data.iter().all(|v|v.is_finite()));
@@ -2337,8 +2345,49 @@ fn native_reference_encoder_nvfp4_vs_int8() {
     for ((l0,a),(l1,b)) in layer_values[0].iter().zip(&layer_values[1]){
         assert_eq!(l0,l1);
         let min=a.data.chunks_exact(5120).zip(b.data.chunks_exact(5120)).map(|(a,b)|cosine(a,b)).fold(1.0f64,f64::min);
-        println!("layer_comparison={l0} global_cosine={:.6} min_token={min:.6}",cosine(&a.data,&b.data));
+        println!("layer_comparison={l0} global_cosine={:.6} min_token={min:.6} token81={:.6}",cosine(&a.data,&b.data),cosine(&a.data[81*5120..82*5120],&b.data[81*5120..82*5120]));
     }
     println!("full text+reference context cosine={global:.6} minimum_per_token={min:.6}");
     assert!(global>0.98 && min>0.95,"end-to-end context parity gate failed");
+}
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+#[ignore = "existing same-model BF16 checkpoint; streams one block at a time, compares saved contexts"]
+fn native_reference_encoder_bf16_oracle() {
+    use mmh3_core::picture::reference_size;
+    use mmh3_core::tokenizer::Tokenizer;
+    use mmh3_core::vision::{PromptReference, VisionGrid, vision_prompt};
+    use mmh3_metal::{text_encoder::MetalTextEncoder,vision::MetalVisionEncoder,LinearPrecision,AttentionPrecision};
+    let checkpoint=std::env::var("MMH3_NVFP4_BF16_CHECKPOINT").unwrap();
+    let ref_path=std::env::var("MMH3_NVFP4_TEST_REF").unwrap();
+    let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
+    let picture=load_picture(Path::new(&ref_path)).unwrap();
+    let (rw,rh)=reference_size(picture.width,picture.height,512,288);
+    let picture=picture.resize(rw,rh).to_tensor();
+    let prompt=vision_prompt(&Tokenizer::h3(),&prompt,&[PromptReference::Picture(VisionGrid::for_picture(rh,rw))]);
+    assert_eq!(prompt.ids.len(),421);
+    assert_eq!(std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref(),Ok("1"));
+    mmh3_metal::set_allocation_limit(4usize<<30);
+    let start=std::time::Instant::now();
+    let file=SafeTensors::open(Path::new(&checkpoint)).unwrap();
+    assert_eq!(file.get("model.layers.0.self_attn.q_proj.weight").unwrap().dtype,mmh3_core::safetensors::DType::BF16);
+    let mut text=MetalTextEncoder::load_bounded(&file).unwrap();
+    text.read_once();text.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();
+    let dev=mmh3_metal::Device::shared().unwrap();
+    let reference={let mut v=MetalVisionEncoder::load(&file).unwrap();v.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();v.encode(&picture).unwrap()};
+    dev.release_idle().unwrap();
+    assert_eq!(mmh3_metal::host_memory()[3],Some(1));
+    let out=text.encode_prompt(&prompt,&[reference],&[]).unwrap().context;
+    assert_eq!(out.shape,[421,5120]);assert!(out.data.iter().all(|v|v.is_finite()));
+    drop(text);drop(file);let receipt=dev.release_idle().unwrap();
+    println!("bf16_oracle elapsed_ms={} peak={} receipt={receipt:?}",start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
+    let path=std::env::var_os("MMH3_NVFP4_ORACLE_DIR").unwrap();
+    let cosine=|a:&[f32],b:&[f32]|{let(mut xy,mut xx,mut yy)=(0f64,0f64,0f64);for(&x,&y)in a.iter().zip(b){let(x,y)=(x as f64,y as f64);xy+=x*y;xx+=x*x;yy+=y*y;}xy/(xx*yy).sqrt()};
+    for name in ["mac-int8.f32","mac-nvfp4.f32"] {
+        let bytes=std::fs::read(Path::new(&path).join(name)).unwrap();assert_eq!(bytes.len(),out.data.len()*4);
+        let values:Vec<_>=bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let mut rows:Vec<_>=out.data.chunks_exact(5120).zip(values.chunks_exact(5120)).enumerate().map(|(i,(a,b))|(i,cosine(a,b))).collect();
+        println!("bf16_vs={name} global={:.8} token18={:.8} token81={:.8}",cosine(&out.data,&values),rows[18].1,rows[81].1);rows.sort_by(|a,b|a.1.total_cmp(&b.1));println!("bf16_vs={name} min_rows={:?}",&rows[..5]);
+    }
 }
