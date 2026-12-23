@@ -11,6 +11,7 @@ use crate::{
     vision::VisionEmbeddings,
 };
 use mmh3_core::{
+    direct_file::DirectFile,
     safetensors::{DType, SafeTensors},
     streaming::{Arrangement, Files, give_up_order},
     tensor::Tensor,
@@ -68,7 +69,19 @@ pub struct MetalTextEncoder {
     /// The layers read on the way, when some are.
     stream: Option<RefCell<Stream>>,
     /// The checkpoint, the offset and the type of the embedding table.
-    embedding: (File, u64, DType),
+    embedding: Embedding,
+    nvfp4: bool,
+}
+
+enum EmbeddingReader { Ordinary(File), Uncached(DirectFile) }
+struct Embedding { reader:EmbeddingReader,offset:u64,dtype:DType,scale_offset:Option<u64> }
+impl EmbeddingReader {
+    fn read_exact_at(&self,data:&mut [u8],offset:u64)->std::io::Result<()> {
+        match self {
+            Self::Ordinary(f)=>f.read_exact_at(data,offset),
+            Self::Uncached(f)=>if f.read_at(offset,data)?==data.len(){Ok(())}else{Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof,"short embedding read"))},
+        }
+    }
 }
 
 pub struct TextEncoding {
@@ -86,15 +99,21 @@ fn layer_of(name: &str) -> Option<usize> {
 }
 
 /// The checkpoint, the offset and the type of the embedding table, whose rows a prompt reads.
-fn embedding(file: &SafeTensors) -> Result<(File, u64, DType)> {
+fn embedding(file: &SafeTensors, nvfp4: bool) -> Result<Embedding> {
     let embedding = file
         .get(&format!("{PREFIX}{EMBEDDING}"))
         .ok_or_else(|| Error::new(format!("missing tensor {PREFIX}{EMBEDDING}")))?;
-    Ok((
-        File::open(file.path())?,
-        file.file_offset(embedding),
-        embedding.dtype,
-    ))
+    let reader=if nvfp4 {
+        let r=DirectFile::open_buffered(file.path())?;
+        if !r.has_cache_bypass(){return Err(Error::new("embedding cache bypass refused".into()));}
+        EmbeddingReader::Uncached(r)
+    }else{EmbeddingReader::Ordinary(File::open(file.path())?)};
+    let scale_offset=if nvfp4 {
+        let sc=file.get(&format!("{PREFIX}embed_tokens.weight_scale")).ok_or_else(||Error::new("missing INT8 embedding row scales".into()))?;
+        if embedding.dtype!=DType::I8 || embedding.shape.len()!=2 || sc.dtype!=DType::F32 || sc.element_count()!=embedding.shape[0] {return Err(Error::new("invalid INT8 embedding scale layout".into()));}
+        Some(file.file_offset(sc))
+    } else {None};
+    Ok(Embedding{reader,offset:file.file_offset(embedding),dtype:embedding.dtype,scale_offset})
 }
 
 impl MetalTextEncoder {
@@ -105,7 +124,7 @@ impl MetalTextEncoder {
     /// Loads the whole encoder but its embedding table, or fails as out of memory when it does not
     /// fit in the GPU's share, which Metal would fill past by paging rather than refuse.
     pub fn load(file: &SafeTensors) -> Result<Self> {
-        let embedding = embedding(file)?;
+        let embedding = embedding(file,false)?;
         let bytes = file
             .tensors()
             .iter()
@@ -128,7 +147,7 @@ impl MetalTextEncoder {
             |name| name == EMBEDDING,
             &concatenations(layer_count(file)),
         )?;
-        Self::from_weights(file, weights, None, embedding)
+        Self::from_weights(file, weights, None, embedding,false)
     }
 
     /// `load`, or, without the room for the whole encoder, an encoder that reads its layers on the
@@ -143,6 +162,9 @@ impl MetalTextEncoder {
     }
 
     pub fn load_fitting(file: &SafeTensors) -> Result<Self> {
+        if file.get("model.layers.0.self_attn.q_proj.weight_scale_2").is_some() {
+            return Self::load_bounded(file);
+        }
         match Self::load(file) {
             Err(error) if error.is_out_of_memory() => {}
             result => return result,
@@ -158,7 +180,10 @@ impl MetalTextEncoder {
     fn load_streaming(file: &SafeTensors, bounded: bool) -> Result<Self> {
         let mut files = Files::default();
         let layers = layer_count(file);
-        let concatenated = concatenations(layers);
+        let nvfp4=file.get("model.layers.0.self_attn.q_proj.weight_scale_2").is_some();
+        if nvfp4 && !bounded {return Err(Error::new("packed NVFP4 encoder requires bounded streaming".into()));}
+        // Separate packed projections preserve their individual global and AWQ scales.
+        let concatenated = if nvfp4 {Vec::new()} else {concatenations(layers)};
         let mut units: Vec<_> = (0..layers)
             .map(|layer| crate::streaming::unit(&format!("layers.{layer}")))
             .collect();
@@ -201,20 +226,20 @@ impl MetalTextEncoder {
                 );
             }
         }
-        let embedding = embedding(file)?;
-        let weights = Weights::load_concatenating(
+        let embedding = embedding(file,nvfp4)?;
+        let weights = if nvfp4 {Weights::load_nvfp4_streaming(file,PREFIX,|name|name==EMBEDDING || name=="embed_tokens.weight_scale" || layer_of(name).is_some())?} else {Weights::load_concatenating(
             file,
             PREFIX,
             |_| true,
             |name| name == EMBEDDING || layer_of(name).is_some(),
             &concatenated,
-        )?;
+        )?};
         let order = give_up_order(units.len());
         let mut stream = Stream::new("text encoder layers", files, units, order);
         if bounded {
             stream.serial_read_once();
         }
-        Self::from_weights(file, weights, Some(stream), embedding)
+        Self::from_weights(file, weights, Some(stream), embedding,nvfp4)
     }
 
     /// Reads every layer on the way, keeping none back, for an encoder that encodes one prompt.
@@ -230,7 +255,8 @@ impl MetalTextEncoder {
         file: &SafeTensors,
         weights: Weights,
         stream: Option<Stream>,
-        embedding: (File, u64, DType),
+        embedding: Embedding,
+        nvfp4: bool,
     ) -> Result<Self> {
         let hidden = weights.shape(EMBEDDING)?[1];
         // The query, key and value projections are read as one layer, so their widths come from
@@ -256,17 +282,29 @@ impl MetalTextEncoder {
             kv_heads,
             stream: stream.map(RefCell::new),
             embedding,
+            nvfp4,
         })
     }
 
     /// The prompt's rows of the embedding table.
     fn embed(&self, ids: &[u32]) -> Result<Array> {
         let w = &self.weights;
-        let (file, offset, dtype) = &self.embedding;
+        let Embedding{reader,offset,dtype,scale_offset}=&self.embedding;
         let row_bytes = self.hidden * dtype.size_in_bytes();
+        let vocab=w.shape(EMBEDDING)?[0];
+        if ids.is_empty() || ids.iter().any(|&id|id as usize>=vocab){return Err(Error::new("invalid text embedding ids".into()));}
         let mut rows = vec![0; ids.len() * row_bytes];
         for (&id, row) in ids.iter().zip(rows.chunks_exact_mut(row_bytes)) {
-            file.read_exact_at(row, offset + (id as usize * row_bytes) as u64)?;
+            reader.read_exact_at(row, offset + (id as usize * row_bytes) as u64)?;
+        }
+        if let Some(scale_offset)=scale_offset {
+            let mut scales=Vec::with_capacity(ids.len());
+            for &id in ids {let mut b=[0;4]; reader.read_exact_at(&mut b,scale_offset+id as u64*4)?; let s=f32::from_le_bytes(b); if !s.is_finite() || s<0.{return Err(Error::new("invalid INT8 token scale".into()));} scales.push(s);}
+            let raw=w.device.alloc(rows.len(),Some(&rows))?;
+            let scale=Array::from_f32(&w.device,1,ids.len(),&scales)?;
+            let out=Array::empty(&w.device,ids.len(),self.hidden)?;
+            w.device.run("embedding_i8_row_scales",&[&raw,&scale.buffer,&out.buffer],&[out.len() as u32,self.hidden as u32],out.len(),false)?;
+            return Ok(out);
         }
         let table = Weight {
             buffer: w.device.alloc(rows.len(), Some(&rows))?,
@@ -390,7 +428,7 @@ impl MetalTextEncoder {
         let mut stream = self.stream.as_ref().map(RefCell::borrow_mut);
         if let Some(stream) = &mut stream {
             // FP32 rows of the residual, the projections and the MLP, several of each alive at once.
-            let ffn = w.shape("layers.0.mlp.gate_up_proj.weight")?[0] / 2;
+            let ffn = if self.nvfp4 {w.shape("layers.0.mlp.gate_proj.weight")?[0]} else {w.shape("layers.0.mlp.gate_up_proj.weight")?[0] / 2};
             stream.settle(w, ids.len() * (self.hidden * 64 + ffn * 16))?;
         }
         let mut hidden = self.embed(ids)?;
@@ -416,7 +454,13 @@ impl MetalTextEncoder {
             let p = format!("layers.{layer}");
             let normalized = w.norm(&hidden, &format!("{p}.input_layernorm"), 1e-6)?;
             // The queries, the keys and the values side by side, from one product.
-            let qkv = w.linear(&normalized, &format!("{p}.self_attn.qkv_proj"))?;
+            let qkv = if self.nvfp4 {
+                Array::concat(&[
+                    w.linear(&normalized,&format!("{p}.self_attn.q_proj"))?,
+                    w.linear(&normalized,&format!("{p}.self_attn.k_proj"))?,
+                    w.linear(&normalized,&format!("{p}.self_attn.v_proj"))?,
+                ], true)?
+            } else {w.linear(&normalized, &format!("{p}.self_attn.qkv_proj"))?};
             let (q_width, kv_width) = (self.heads * HEAD_DIM, self.kv_heads * HEAD_DIM);
             let project = |name: &str, column: usize, heads: usize| -> Result<Array> {
                 let x = qkv.slice(0, ids.len(), column, heads * HEAD_DIM)?;
@@ -445,7 +489,10 @@ impl MetalTextEncoder {
             )?)?;
             let normalized = w.norm(&hidden, &format!("{p}.post_attention_layernorm"), 1e-6)?;
             // The gate and up halves from one product, gated as the down projection packs them.
-            let gate_up = w.linear(&normalized, &format!("{p}.mlp.gate_up_proj"))?;
+            let gate_up = if self.nvfp4 {Array::concat(&[
+                w.linear(&normalized,&format!("{p}.mlp.gate_proj"))?,
+                w.linear(&normalized,&format!("{p}.mlp.up_proj"))?,
+            ], true)?}else{w.linear(&normalized, &format!("{p}.mlp.gate_up_proj"))?};
             hidden = hidden.add(&w.linear_gated(&gate_up, &format!("{p}.mlp.down_proj"))?)?;
             if let Some(pass) = &mut pass {
                 pass.leave(layer);
@@ -480,6 +527,40 @@ impl MetalTextEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires existing INT8 and NVFP4 model files; bounded one-block native Metal comparison"]
+    fn real_packed_one_block_vs_int8() {
+        use std::path::Path;
+        let paths=[std::env::var("MMH3_NVFP4_TEST_INT8").unwrap(),std::env::var("MMH3_NVFP4_TEST_CHECKPOINT").unwrap()];
+        let ids=mmh3_core::tokenizer::Tokenizer::h3().encode("A dancer raises her knee.");
+        assert!(!ids.is_empty() && ids.len()<=32);
+        crate::set_allocation_limit(2usize<<30);
+        let mut embeddings=Vec::new(); let mut encoded=Vec::new();
+        for (i,path) in paths.iter().enumerate() {
+            let start=std::time::Instant::now();
+            let f=SafeTensors::open(Path::new(path)).unwrap();
+            let mut e=MetalTextEncoder::load_bounded(&f).unwrap();
+            assert_eq!(e.nvfp4,i==1);
+            // Deliberately exercise only the first actual transformer block;
+            // this is not full language or vision conditioning.
+            e.layers=1;
+            e.read_once();
+            e.set_precision(crate::LinearPrecision::Int8,crate::AttentionPrecision::Fp16).unwrap();
+            embeddings.push(e.embed(&ids).unwrap().to_f32().unwrap());
+            let out=e.encode(&ids,&[0]).unwrap();
+            assert_eq!(out.context.shape,[ids.len(),5120]);
+            assert!(out.context.data.iter().all(|x|x.is_finite()));
+            encoded.push(out.context.data);
+            let dev=e.weights.device.clone(); drop(e); drop(f);
+            let receipt=dev.release_idle().unwrap();
+            println!("tier={i} tokens={} total_ms={} release={receipt:?} context_peak={}",ids.len(),start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
+        }
+        let cosine=|a:&[f32],b:&[f32]|{let(mut xy,mut xx,mut yy)=(0f64,0f64,0f64);for(&x,&y)in a.iter().zip(b){let(x,y)=(x as f64,y as f64);xy+=x*y;xx+=x*x;yy+=y*y;}xy/(xx*yy).sqrt()};
+        let emb=cosine(&embeddings[0],&embeddings[1]);let block=cosine(&encoded[0],&encoded[1]);
+        println!("INT8/NVFP4 embedding cosine={emb:.6}, first-block cosine={block:.6}");
+        assert!(emb>0.98 && block>0.97,"first block parity gate failed");
+    }
 
     #[test]
     fn interleaves_the_axes_of_the_rotary_positions() {

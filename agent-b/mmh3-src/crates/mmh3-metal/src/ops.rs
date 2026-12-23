@@ -17,6 +17,7 @@ pub struct Array {
 pub struct PackedNvfp4 {
     packed: Buffer,
     scales: Buffer,
+    awq: Option<Buffer>,
     outputs: usize,
     inputs: usize,
     global: f32,
@@ -25,17 +26,24 @@ pub struct PackedNvfp4 {
 impl PackedNvfp4 {
     pub fn new(device: &Device, outputs: usize, inputs: usize, packed: &[u8],
         scales: &[u8], global: f32) -> Result<Self> {
+        Self::with_awq(device, outputs, inputs, packed, scales, global, None)
+    }
+
+    pub fn with_awq(device: &Device, outputs: usize, inputs: usize, packed: &[u8],
+        scales: &[u8], global: f32, prescale: Option<&[f32]>) -> Result<Self> {
         let layout = mmh3_core::nvfp4::Layout::new(outputs, inputs).map_err(Error::new)?;
         let expected = outputs.checked_mul(layout.packed_row_bytes());
         if expected != Some(packed.len()) || scales.len() != layout.scale_bytes()
             || packed.len() > u32::MAX as usize || scales.len() > u32::MAX as usize
             || inputs > u32::MAX as usize || outputs > u32::MAX as usize
             || !global.is_finite() || global < 0. || global > f32::MAX / 448.
+            || prescale.is_some_and(|s| s.len()!=inputs || s.iter().any(|v| !v.is_finite() || *v <= 0.0))
             || scales.iter().any(|&s| s == 0x7f || s > 0x80) {
             return Err(Error::new("invalid packed NVFP4 checkpoint matrix".into()));
         }
+        let awq = prescale.map(|s| Array::from_f32(device,1,inputs,s).map(|a|a.buffer)).transpose()?;
         Ok(Self { packed: device.alloc(packed.len(),Some(packed))?,
-            scales: device.alloc(scales.len(),Some(scales))?, outputs, inputs, global })
+            scales: device.alloc(scales.len(),Some(scales))?, awq, outputs, inputs, global })
     }
 
     pub fn product(&self, a: &Array) -> Result<Array> {
@@ -43,10 +51,28 @@ impl PackedNvfp4 {
             return Err(Error::new("NVFP4 product shapes or devices differ".into()));
         }
         let out = Array::empty(a.device(),a.rows,self.outputs)?;
-        a.device().run("nvfp4_packed_product", &[&a.buffer,&self.packed,&self.scales,&out.buffer],
-            &[a.rows as u32,self.outputs as u32,self.inputs as u32,self.global.to_bits()],
+        a.device().run("nvfp4_packed_product", &[&a.buffer,&self.packed,&self.scales,&out.buffer,self.awq.as_ref().unwrap_or(&self.scales)],
+            &[a.rows as u32,self.outputs as u32,self.inputs as u32,self.global.to_bits(),u32::from(self.awq.is_some())],
             out.len().div_ceil(8),true)?;
         Ok(out)
+    }
+
+    /// Borrow already loaded streaming buffers without a second allocation or
+    /// a packed-weight copy. Validate scale bytes before dispatch.
+    pub(crate) fn from_buffers(packed: Buffer, scales: Buffer, awq: Option<Buffer>,
+        outputs: usize, inputs: usize, global: f32) -> Result<Self> {
+        let layout = mmh3_core::nvfp4::Layout::new(outputs,inputs).map_err(Error::new)?;
+        if outputs.checked_mul(layout.packed_row_bytes()) != Some(packed.0.bytes)
+            || scales.0.bytes != layout.scale_bytes()
+            || packed.0.bytes > u32::MAX as usize || scales.0.bytes > u32::MAX as usize
+            || inputs > u32::MAX as usize || outputs > u32::MAX as usize
+            || !global.is_finite() || global < 0. || global > f32::MAX/448.
+            || awq.as_ref().is_some_and(|a| inputs.checked_mul(4)!=Some(a.0.bytes))
+        { return Err(Error::new("invalid streamed NVFP4 buffers".into())); }
+        if scales.to_bytes()?.iter().any(|&s|s==0x7f || s>0x80)
+            || awq.as_ref().map(|a|a.to_f32()).transpose()?.is_some_and(|a|a.iter().any(|v|!v.is_finite() || *v<=0.))
+        { return Err(Error::new("invalid streamed NVFP4 scale values".into())); }
+        Ok(Self {packed,scales,awq,outputs,inputs,global})
     }
 }
 pub(crate) struct RowMap {

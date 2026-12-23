@@ -18,7 +18,8 @@ kernel void nvfp4_packed_product(device const float *a [[buffer(0)]],
                                  device const uchar *weight [[buffer(1)]],
                                  device const uchar *scale [[buffer(2)]],
                                  device float *out [[buffer(3)]],
-                                 constant uint *p [[buffer(4)]],
+                                 device const float *awq [[buffer(4)]],
+                                 constant uint *p [[buffer(5)]],
                                  uint group [[threadgroup_position_in_grid]],
                                  uint sg [[simdgroup_index_in_threadgroup]],
                                  uint lane [[thread_index_in_simdgroup]]) {
@@ -36,10 +37,20 @@ kernel void nvfp4_packed_product(device const float *a [[buffer(0)]],
         const uchar byte = weight[wrow * (k / 2) + col / 2];
         const uchar code = (col & 1) ? (byte & 15) : (byte >> 4);
         const float factor = nvfp4_e4m3(scale[scale_index]) * global_scale;
-        sum += a[r * k + col] * (nvfp4_e2m1(code) * factor);
+        const float input = a[r * k + col] * (p[4] != 0 ? awq[col] : 1.0f);
+        sum += input * (nvfp4_e2m1(code) * factor);
     }
     sum = simd_sum(sum);
     if (lane == 0) out[element] = sum;
+}
+
+// The NVFP4 checkpoint's token table itself is ordinary row-wise INT8.
+kernel void embedding_i8_row_scales(device const char *rows [[buffer(0)]],
+                                     device const float *scales [[buffer(1)]],
+                                     device float *out [[buffer(2)]],
+                                     constant uint *p [[buffer(3)]],
+                                     uint i [[thread_position_in_grid]]) {
+    if (i < p[0]) out[i] = float(rows[i]) * scales[i / p[1]];
 }
 float load_value(device const uchar *x, uint i, uint type) {
     if (type == 0)

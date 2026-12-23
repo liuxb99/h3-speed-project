@@ -1,6 +1,6 @@
 use crate::{
     AttentionPrecision, Buffer, Device, Error, LinearPrecision, Region, Result,
-    ops::{Array, Finish, Lora, PackedRows, Packing, convert, dtype_code},
+    ops::{Array, Finish, Lora, PackedNvfp4, PackedRows, Packing, convert, dtype_code},
 };
 use mmh3_core::{
     numeric::f32_to_f16,
@@ -190,6 +190,8 @@ pub(crate) struct Weights {
     /// unit is not on the device.
     absent: HashMap<String, (DType, Vec<usize>)>,
     adapters: HashMap<String, Adapter>,
+    /// Per-matrix global scale; packed buffers remain in the ordinary streamed units.
+    nvfp4: HashMap<String, f32>,
 }
 
 impl Weights {
@@ -239,7 +241,7 @@ impl Weights {
         keep: impl Fn(&str) -> bool,
         byte_limit: usize,
     ) -> Result<Self> {
-        Self::load_regions(file, prefix, keep, |_| false, &[], Some(byte_limit))
+        Self::load_regions(file, prefix, keep, |_| false, &[], Some(byte_limit), false)
     }
 
     /// `load_selected`, leaving the tensors `leave` names on the disk. Their units bring them to the
@@ -262,7 +264,59 @@ impl Weights {
         leave: impl Fn(&str) -> bool,
         concatenated: &[Concatenated],
     ) -> Result<Self> {
-        Self::load_regions(file, prefix, keep, leave, concatenated, None)
+        Self::load_regions(file, prefix, keep, leave, concatenated, None, false)
+    }
+
+    pub(crate) fn load_nvfp4_streaming(file:&SafeTensors,prefix:&str,leave:impl Fn(&str)->bool) -> Result<Self> {
+        Self::load_regions(file,prefix, |_|true,leave,&[],None,true)
+    }
+
+    /// Validate the actual checkpoint contract without loading weight payloads.
+    fn packed_metadata(file:&SafeTensors,prefix:&str) -> Result<HashMap<String,f32>> {
+        let reader=mmh3_core::direct_file::DirectFile::open_buffered(file.path())?;
+        if !reader.has_cache_bypass() { return Err(Error::new("NVFP4 metadata cache bypass refused".into())); }
+        let small=|info:&TensorInfo| -> Result<Vec<u8>> {
+            if info.byte_count()>65536 { return Err(Error::new("oversized NVFP4 metadata".into())); }
+            let mut b=vec![0;info.byte_count()];
+            if reader.read_at(file.file_offset(info),&mut b)?!=b.len() { return Err(Error::new("short NVFP4 metadata".into())); }
+            Ok(b)
+        };
+        let mut matrices=HashMap::new();
+        for info in file.tensors() {
+            let Some(name)=info.name.strip_prefix(prefix).and_then(|n|n.strip_suffix(".comfy_quant")) else {continue};
+            let b=small(info)?;
+            let text=std::str::from_utf8(&b).map_err(|e|Error::new(e.to_string()))?;
+            let value=mmh3_core::json::parse(text).map_err(|e|Error::new(e.to_string()))?;
+            let format=value.get("format").and_then(mmh3_core::json::Value::as_str);
+            let get=|suffix:&str| file.get(&format!("{prefix}{name}.{suffix}")).ok_or_else(||Error::new(format!("missing {name}.{suffix}")));
+            let weight=get("weight")?;
+            if name=="embed_tokens" && format==Some("int8_tensorwise") && value.get("convrot").and_then(mmh3_core::json::Value::as_bool)!=Some(true) {
+                let sc=get("weight_scale")?;
+                if weight.dtype!=DType::I8 || weight.shape.len()!=2 || sc.dtype!=DType::F32 || sc.element_count()!=weight.shape[0] {
+                    return Err(Error::new("invalid row-scaled INT8 embedding".into()));
+                }
+                continue;
+            }
+            if format!=Some("nvfp4") || value.get("full_precision_matrix_mult").and_then(mmh3_core::json::Value::as_bool)!=Some(true) || weight.dtype!=DType::U8 || weight.shape.len()!=2 {
+                return Err(Error::new(format!("unsupported packed format for {name}")));
+            }
+            let rows=weight.shape[0]; let cols=weight.shape[1].checked_mul(2).ok_or_else(|| Error::new("NVFP4 logical shape overflow".into()))?;
+            let layout=mmh3_core::nvfp4::Layout::new(rows,cols).map_err(Error::new)?;
+            let sc=get("weight_scale")?; let g=get("weight_scale_2")?;
+            if sc.dtype!=DType::F8E4M3 || sc.byte_count()!=layout.scale_bytes() || g.dtype!=DType::F32 || g.byte_count()!=4 {
+                return Err(Error::new(format!("invalid NVFP4 scale layout for {name}")));
+            }
+            if let Some(p)=file.get(&format!("{prefix}{name}.pre_quant_scale")) {
+                if !matches!(p.dtype,DType::BF16|DType::F32) || p.element_count()!=cols {
+                    return Err(Error::new(format!("invalid AWQ prescale for {name}")));
+                }
+            }
+            let global=f32::from_le_bytes(small(g)?.try_into().map_err(|_|Error::new("short global scale".into()))?);
+            if !global.is_finite() || global<0. || global>f32::MAX/448. {return Err(Error::new(format!("invalid global scale for {name}")));}
+            matrices.insert(name.to_owned(),global);
+        }
+        if matrices.is_empty(){return Err(Error::new("no supported NVFP4 matrices".into()));}
+        Ok(matrices)
     }
 
     fn load_regions(
@@ -272,7 +326,9 @@ impl Weights {
         leave: impl Fn(&str) -> bool,
         concatenated: &[Concatenated],
         require_uncached_limit: Option<usize>,
+        allow_nvfp4: bool,
     ) -> Result<Self> {
+        let nvfp4=if allow_nvfp4 {Self::packed_metadata(file,prefix)?} else {HashMap::new()};
         let device = Device::shared()?;
         let mut tensors = HashMap::new();
         let mut absent = HashMap::new();
@@ -295,7 +351,7 @@ impl Weights {
             }
 
             if name.ends_with(".comfy_quant") {
-                check_int8_convrot(name, file.data(info)).map_err(Error::new)?;
+                if !allow_nvfp4 {check_int8_convrot(name, file.data(info)).map_err(Error::new)?;}
                 continue;
             }
 
@@ -305,7 +361,9 @@ impl Weights {
                 continue;
             }
 
-            dtype_code(info.dtype)?;
+            let packed_weight=name.strip_suffix(".weight").is_some_and(|n|nvfp4.contains_key(n)) && info.dtype==DType::U8;
+            let packed_scale=name.strip_suffix(".weight_scale").is_some_and(|n|nvfp4.contains_key(n)) && info.dtype==DType::F8E4M3;
+            if !packed_weight && !packed_scale {dtype_code(info.dtype)?;}
             if info.element_count() == 0 {
                 return Err(Error::new(format!("empty weight {name}")));
             }
@@ -356,6 +414,8 @@ impl Weights {
                         "aligned ControlNet block {} needs {} bytes, exceeding {limit}", prefix, kept.bytes()
                     )));
                 }
+                UnitReader::require_uncached(&files)?
+            } else if allow_nvfp4 {
                 UnitReader::require_uncached(&files)?
             } else {
                 UnitReader::new(&files)?
@@ -424,6 +484,7 @@ impl Weights {
             loaded: RefCell::default(),
             absent,
             adapters: HashMap::new(),
+            nvfp4,
             linear_precision: LinearPrecision::Fp32,
             attention_precision: AttentionPrecision::Fp32,
         })
@@ -556,9 +617,13 @@ impl Weights {
     }
 
     pub fn shape(&self, name: &str) -> Result<Vec<usize>> {
-        self.describe(name)
+        let mut shape=self.describe(name)
             .map(|(_, shape)| shape)
-            .ok_or_else(|| Error::new(format!("missing tensor {name}")))
+            .ok_or_else(|| Error::new(format!("missing tensor {name}")))?;
+        if name.strip_suffix(".weight").is_some_and(|n|self.nvfp4.contains_key(n)) {
+            shape[1]*=2;
+        }
+        Ok(shape)
     }
 
     pub fn array(&self, name: &str) -> Result<Array> {
@@ -609,6 +674,18 @@ impl Weights {
     pub fn linear(&self, x: &Array, name: &str) -> Result<Array> {
         let key = format!("{name}.weight");
         let w = self.weight(&key)?;
+        if let Some(&global)=self.nvfp4.get(name) {
+            if self.adapters.contains_key(name) || w.dtype!=DType::U8 || w.shape.len()!=2 || w.shape[1]*2!=x.cols {
+                return Err(Error::new(format!("invalid streamed packed projection {name}")));
+            }
+            let scales=self.weight(&format!("{name}.weight_scale"))?;
+            let awq=format!("{name}.pre_quant_scale");
+            let awq=if self.contains(&awq) {Some(self.vector(&awq)?.buffer)} else {None};
+            let product=PackedNvfp4::from_buffers(w.buffer,scales.buffer,awq,w.shape[0],x.cols,global)?;
+            let y=product.product(x)?;
+            let bias=format!("{name}.bias");
+            return if self.contains(&bias) {y.add(&self.vector(&bias)?)} else {Ok(y)};
+        }
         if w.shape.len() < 2 || w.shape[1..].iter().product::<usize>() != x.cols {
             return Err(Error::new(format!("{name}: linear input shape mismatch")));
         }
@@ -1316,6 +1393,7 @@ mod tests {
             loaded: RefCell::default(),
             absent: HashMap::new(),
             adapters: HashMap::new(),
+            nvfp4: HashMap::new(),
             linear_precision: LinearPrecision::Fp32,
             attention_precision: AttentionPrecision::Fp32,
         };
@@ -1546,6 +1624,7 @@ mod tests {
             loaded: RefCell::default(),
             absent: HashMap::new(),
             adapters: HashMap::new(),
+            nvfp4: HashMap::new(),
             linear_precision: LinearPrecision::Fp32,
             attention_precision: AttentionPrecision::Fp32,
         };
