@@ -138,6 +138,35 @@ kernel void mpp_lora(device float *a [[buffer(0)]], device half *b [[buffer(1)]]
     }
 }
 
+// BF16 checkpoint weights stay in their original 16-bit buffer; no decoded tile.
+kernel void mpp_bf16(device float *a [[buffer(0)]], device bfloat *b [[buffer(1)]],
+                     device float *c [[buffer(2)]], constant uint *p [[buffer(3)]],
+                     uint g [[threadgroup_position_in_grid]]) {
+    constexpr int TM = 64, TN = 64;
+    const int M = p[0], N = p[1], K = p[2];
+    const uint tiles = (uint(N) + TN - 1) / TN;
+    const int col = (g % tiles) * TN, row = (g / tiles) * TM;
+    tensor<device float, dextents<int, 2>, tensor_inline> A(a, dextents<int, 2>(K, M),
+                                                            array<int, 2>{1, K});
+    tensor<device bfloat, dextents<int, 2>, tensor_inline> B(b, dextents<int, 2>(K, N),
+                                                           array<int, 2>{1, K});
+    auto at = A.slice(0, row);
+    auto bt = B.slice(0, col);
+    constexpr auto desc = matmul2d_descriptor(TM, TN, dynamic_length_v<int>, false, true, false);
+    matmul2d<desc, execution_simdgroups<4>> op;
+    auto acc = op.template get_destination_cooperative_tensor<decltype(at), decltype(bt), float>();
+    op.run(at, bt, acc);
+#pragma unroll
+    for (uint i = 0; i < acc.get_capacity(); ++i) {
+        if (acc.is_valid_element(i)) {
+            auto xy = acc.get_multidimensional_index(i);
+            const int r = row + xy[1], n = col + xy[0];
+            if (r < M && n < N)
+                c[r * N + n] = acc[i];
+        }
+    }
+}
+
 // Flash attention on the matrix units, after MLX's attention for the Neural Accelerators: each SIMD
 // group owns 16 query rows and keeps their scores, softmax and output in its registers, as 16 × 16
 // fragments of the matrix units' cooperative tensors, so no threadgroup memory or barrier is

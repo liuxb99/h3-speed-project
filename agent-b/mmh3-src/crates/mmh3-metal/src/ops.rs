@@ -377,12 +377,30 @@ impl Array {
         outputs: usize,
         dtype: DType,
     ) -> Result<Self> {
-        self.linear_packed_slab(
-            weight,
-            outputs,
-            dtype,
-            (32 * 1024 * 1024 / 4 / self.cols).max(1),
-        )
+        if dtype==DType::BF16 && std::env::var("MMH3_METAL_BF16_MPP").as_deref()==Ok("1") {
+            return self.linear_bf16_mpp(weight,outputs);
+        }
+        self.linear_packed_slab(weight,outputs,dtype,(32*1024*1024/4/self.cols).max(1))
+    }
+
+    /// Experimental direct BF16 weight matrix product; retains no expanded weight copy.
+    /// Feature requires device tensor ops and never silently falls back to another precision.
+    pub(crate) fn linear_bf16_mpp(&self,weight:&Buffer,outputs:usize)->Result<Self>{
+        if !self.device().supports_tensor_ops()
+            || !std::sync::Arc::ptr_eq(&self.device().0,&weight.0.device.0)
+            || outputs.checked_mul(self.cols).and_then(|n|n.checked_mul(2))!=Some(weight.0.bytes)
+            || outputs==0 || self.cols==0
+        {return Err(Error::new("BF16 MPP weight shape or device mismatch".into()));}
+        let n=outputs.checked_mul(self.cols).ok_or_else(||Error::new("BF16 weight extent overflow".into()))?;
+        let out_len=self.rows.checked_mul(outputs).ok_or_else(||Error::new("BF16 output extent overflow".into()))?;
+        if [self.len(),n,out_len].iter().any(|&n|n>i32::MAX as usize){
+            return Err(Error::new("BF16 MPP product too large".into()));
+        }
+        let out=Self::empty(self.device(),self.rows,outputs)?;
+        self.device().run("mpp_bf16",&[&self.buffer,weight,&out.buffer],
+            &[self.rows as u32,outputs as u32,self.cols as u32],
+            self.rows.div_ceil(64)*outputs.div_ceil(64),true)?;
+        Ok(out)
     }
 
     pub(crate) fn linear_packed_slab(
@@ -1978,6 +1996,46 @@ pub(crate) fn convert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires existing BF16 checkpoint; compares one actual Q matrix against the original FP32-slab implementation"]
+    fn real_bf16_q_mpp_matches_slab() {
+        use mmh3_core::{direct_file::DirectFile,safetensors::SafeTensors};
+        use std::path::Path;
+        crate::set_allocation_limit(256usize<<20);
+        let filename=std::env::var("MMH3_NVFP4_BF16_CHECKPOINT").unwrap();
+        let file=SafeTensors::open(Path::new(&filename)).unwrap();
+        let reader=DirectFile::open_buffered(Path::new(&filename)).unwrap();
+        assert!(reader.has_cache_bypass());
+        let info=file.get("model.layers.0.self_attn.q_proj.weight").unwrap();
+        assert_eq!(info.dtype,DType::BF16);
+        assert_eq!(info.shape,[8192,5120]);
+        let mut raw=vec![0;info.byte_count()];
+        assert_eq!(reader.read_at(file.file_offset(info),&mut raw).unwrap(),raw.len());
+        let d=Device::new().unwrap();
+        let initial=d.release_idle().unwrap();
+        let input:Vec<_>=(0..2*5120).map(|i|(((i*13+7)%127)as f32-63.)/64.).collect();
+        {
+            let x=Array::from_f32(&d,2,5120,&input).unwrap();
+            let weight=d.alloc(raw.len(),Some(&raw)).unwrap();
+            let start=std::time::Instant::now();
+            let reference=x.linear_packed_slab(&weight,8192,DType::BF16,1024).unwrap().to_f32().unwrap();
+            let elapsed_ref=start.elapsed();
+            let start=std::time::Instant::now();
+            let actual=x.linear_bf16_mpp(&weight,8192).unwrap().to_f32().unwrap();
+            let elapsed_mpp=start.elapsed();
+            let(mut xy,mut xx,mut yy,mut err,mut max)=(0f64,0f64,0f64,0f64,0f64);
+            for (&a,&b) in reference.iter().zip(&actual){
+                let(a,b)=(a as f64,b as f64);let delta=a-b;
+                xy+=a*b;xx+=a*a;yy+=b*b;err+=delta*delta;max=max.max(delta.abs());
+            }
+            let cos=xy/(xx*yy).sqrt();let rel=(err/xx).sqrt();
+            println!("BF16 actual Q matrix reference_ms={} mpp_ms={} cosine={cos:.9} relative_l2={rel:.9} max_abs={max:.9} peak={}",elapsed_ref.as_millis(),elapsed_mpp.as_millis(),d.stats().peak_allocated_bytes);
+            assert!(actual.iter().all(|v|v.is_finite()) && cos>0.999 && rel<0.01,"direct BF16 product differs from slab reference");
+        }
+        d.synchronize().unwrap();let end=d.release_idle().unwrap();
+        println!("BF16 MPP memory initial={initial:?} released={end:?}");
+    }
 
     #[test]
     fn packed_row_tile_preserves_supported_precision_widths() {

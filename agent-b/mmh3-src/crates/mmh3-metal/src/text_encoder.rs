@@ -21,6 +21,59 @@ use std::cell::RefCell;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 
+/// Explicit local research capture, disabled unless the caller requests it. At most
+/// eight selected blocks and four rows per tensor; full residuals only at selected
+/// block inputs, never weight files. Each named output must be new.
+struct TextTrace {
+    dir: std::path::PathBuf,
+    blocks: Vec<usize>,
+    rows: Vec<usize>,
+}
+impl TextTrace {
+    fn open(tokens:usize,layers:usize)->Result<Option<Self>>{
+        let Some(dir)=std::env::var_os("MMH3_METAL_TEXT_TRACE_DIR") else{return Ok(None)};
+        if std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref()!=Ok("1"){
+            return Err(Error::new("text trace requires the native pressure/paging probe".into()));
+        }
+        let parse=|key:&str,limit:usize,max:usize|->Result<Vec<usize>>{
+            let value=std::env::var(key).map_err(|_|Error::new(format!("missing {key}")))?;
+            let mut values=value.split(',').map(|v|v.parse::<usize>().map_err(|_|Error::new(format!("invalid {key}")))).collect::<Result<Vec<_>>>()?;
+            values.sort_unstable();values.dedup();
+            if values.is_empty() || values.len()>max || values.iter().any(|&v|v>=limit){
+                return Err(Error::new(format!("invalid bounded text trace selection {key}")));
+            }
+            Ok(values)
+        };
+        let dir=std::path::PathBuf::from(dir);
+        if !dir.is_dir(){return Err(Error::new("trace directory must already exist".into()));}
+        Ok(Some(Self{dir,blocks:parse("MMH3_METAL_TEXT_TRACE_BLOCKS",layers,8)?,rows:parse("MMH3_METAL_TEXT_TRACE_ROWS",tokens,4)?}))
+    }
+    fn write(&self,name:&str,values:&[f32])->Result<()>{
+        use std::io::Write;
+        let path=self.dir.join(name);
+        let file=std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        let mut output=std::io::BufWriter::new(file);
+        // Preserve exact IEEE float bits and explicit little-endian encoding.
+        for &v in values {if !v.is_finite(){return Err(Error::new(format!("nonfinite trace in {name}")));}output.write_all(&v.to_le_bytes())?;}
+        output.flush()?;
+        Ok(())
+    }
+    fn selected(&self,layer:usize)->bool{self.blocks.binary_search(&layer).is_ok()}
+    fn tensor(&self,layer:usize,stage:&str,x:&Array,all_layers:bool)->Result<()>{
+        if !all_layers && !self.selected(layer){return Ok(());}
+        let [rows,cols]=x.shape();
+        if stage=="input" && self.selected(layer){
+            self.write(&format!("L{layer:02}.{stage}.full.{rows}x{cols}.f32"),&x.to_f32()?)?;
+        }
+        for &row in &self.rows{
+            if row>=rows{return Err(Error::new("trace row extent mismatch".into()));}
+            let values=x.slice(row,1,0,cols)?.to_f32()?;
+            self.write(&format!("L{layer:02}.{stage}.r{row}.{cols}.f32"),&values)?;
+        }
+        Ok(())
+    }
+}
+
 const PREFIX: &str = "model.";
 const EMBEDDING: &str = "embed_tokens.weight";
 const HEAD_DIM: usize = 128;
@@ -414,6 +467,89 @@ impl MetalTextEncoder {
         self.encode_positions(&prompt.ids, &prompt.positions, &pictures, capture, final_layer)
     }
 
+    fn run_text_block(&self,w:&Weights,packed:bool,layer:usize,mut hidden:Array,angles:&Array,trace:Option<&TextTrace>)->Result<Array>{
+        let p=format!("layers.{layer}");
+        let rows=hidden.shape()[0];
+        let record=|name:&str,x:&Array|->Result<()>{
+            if let Some(t)=trace{t.tensor(layer,name,x,false)?;}
+            Ok(())
+        };
+        record("input",&hidden)?;
+        let normalized=w.norm(&hidden,&format!("{p}.input_layernorm"),1e-6)?;
+        record("input_norm",&normalized)?;
+        let qkv=if packed {
+            Array::concat(&[
+                w.linear(&normalized,&format!("{p}.self_attn.q_proj"))?,
+                w.linear(&normalized,&format!("{p}.self_attn.k_proj"))?,
+                w.linear(&normalized,&format!("{p}.self_attn.v_proj"))?,
+            ],true)?
+        }else{w.linear(&normalized,&format!("{p}.self_attn.qkv_proj"))?};
+        record("qkv",&qkv)?;
+        let(q_width,kv_width)=(self.heads*HEAD_DIM,self.kv_heads*HEAD_DIM);
+        let project=|name:&str,column:usize,heads:usize|->Result<Array>{
+            let x=qkv.slice(0,rows,column,heads*HEAD_DIM)?;
+            let normalized=w.norm(&x.reshape(rows*heads,HEAD_DIM)?,&format!("{p}.self_attn.{name}_norm"),1e-6)?.reshape(rows,heads*HEAD_DIM)?;
+            record(&format!("{name}_norm"),&normalized)?;
+            let rotated=normalized.rope(heads,angles)?;
+            record(&format!("{name}_rope"),&rotated)?;
+            Ok(rotated)
+        };
+        let q=project("q",0,self.heads)?;
+        let k=project("k",q_width,self.kv_heads)?;
+        let v=qkv.slice(0,rows,q_width+kv_width,kv_width)?;
+        record("v",&v)?;
+        let attended=q.attention_at(&k,&v,self.heads,self.kv_heads,true,w.attention_precision)?;
+        record("attention",&attended)?;
+        let projected=w.linear(&attended,&format!("{p}.self_attn.o_proj"))?;
+        record("o_proj",&projected)?;
+        hidden=hidden.add(&projected)?;
+        drop(projected);drop(attended);
+        record("after_attention",&hidden)?;
+        let normalized=w.norm(&hidden,&format!("{p}.post_attention_layernorm"),1e-6)?;
+        record("post_norm",&normalized)?;
+        let gate_up=if packed{Array::concat(&[
+            w.linear(&normalized,&format!("{p}.mlp.gate_proj"))?,
+            w.linear(&normalized,&format!("{p}.mlp.up_proj"))?,
+        ],true)?}else{w.linear(&normalized,&format!("{p}.mlp.gate_up_proj"))?};
+        record("gate_up",&gate_up)?;
+        if trace.is_some_and(|t|t.selected(layer)){
+            // Separate diagnostic only. For the fused INT8 ConvRot path this is the
+            // mathematical SwiGLU before the packed/rotated projection, not its internal buffer.
+            record("swiglu_diagnostic",&gate_up.swiglu()?)?;
+        }
+        let down=w.linear_gated(&gate_up,&format!("{p}.mlp.down_proj"))?;
+        record("down_proj",&down)?;
+        hidden=hidden.add(&down)?;
+        record("after_mlp",&hidden)?;
+        Ok(hidden)
+    }
+
+    /// Replay a single already captured residual using this checkpoint's same block
+    /// implementation, with the exact original RoPE positions and bounded weight stream.
+    /// No vision or other language blocks are loaded for this experiment.
+    pub fn trace_text_block(&self,input:&Tensor,positions:&[[usize;3]],layer:usize)->Result<Tensor>{
+        if layer>=self.layers || input.shape!=[positions.len(),self.hidden] || positions.is_empty(){
+            return Err(Error::new("invalid text block replay shape or layer".into()));
+        }
+        if std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref()!=Ok("1"){
+            return Err(Error::new("text replay requires the native pressure/paging probe".into()));
+        }
+        let w=&self.weights;
+        let trace=TextTrace::open(positions.len(),self.layers)?.ok_or_else(||Error::new("text replay requires a new trace directory".into()))?;
+        if !trace.selected(layer){return Err(Error::new("replay layer not selected for capture".into()));}
+        let mut stream=self.stream.as_ref().ok_or_else(||Error::new("text replay requires a bounded stream".into()))?.borrow_mut();
+        let ffn=if self.nvfp4{w.shape("layers.0.mlp.gate_proj.weight")?[0]}else{w.shape("layers.0.mlp.gate_up_proj.weight")?[0]/2};
+        stream.settle(w,positions.len()*(self.hidden*64+ffn*16))?;
+        let angles=Array::from_f32(&w.device,positions.len(),HEAD_DIM/2,&Self::rope_angles(positions))?;
+        let hidden=Array::from_f32(&w.device,positions.len(),self.hidden,&input.data)?;
+        let mut pass=stream.pass(w,layer..layer+1)?;
+        pass.enter(layer)?;
+        let hidden=self.run_text_block(w,self.nvfp4,layer,hidden,&angles,Some(&trace))?;
+        pass.leave(layer);
+        w.device.synchronize()?;
+        Ok(Tensor::new(vec![positions.len(),self.hidden],hidden.to_f32()?))
+    }
+
     fn encode_positions(
         &self,
         ids: &[u32],
@@ -464,6 +600,7 @@ impl MetalTextEncoder {
             &Self::rope_angles(positions),
         )?;
         let mut layers = Vec::new();
+        let trace=TextTrace::open(ids.len(),self.layers)?;
         let early_end=self.layers-final_layer.map_or(0,|(_,count)|count);
         let final_layer=final_layer.map(|(encoder,_)|encoder);
         let mut pass = stream.as_mut().map(|stream| stream.pass(w, 0..early_end)).transpose()?;
@@ -490,49 +627,7 @@ impl MetalTextEncoder {
             if let Some(p)=last_pass.as_mut(){p.enter(layer)?;} else if let Some(p)=pass.as_mut(){p.enter(layer)?;}
             let packed=chosen.map_or(self.nvfp4,|e|e.nvfp4);
             let w=chosen.map_or(w,|e|&e.weights);
-            let p = format!("layers.{layer}");
-            let normalized = w.norm(&hidden, &format!("{p}.input_layernorm"), 1e-6)?;
-            // The queries, the keys and the values side by side, from one product.
-            let qkv = if packed {
-                Array::concat(&[
-                    w.linear(&normalized,&format!("{p}.self_attn.q_proj"))?,
-                    w.linear(&normalized,&format!("{p}.self_attn.k_proj"))?,
-                    w.linear(&normalized,&format!("{p}.self_attn.v_proj"))?,
-                ], true)?
-            } else {w.linear(&normalized, &format!("{p}.self_attn.qkv_proj"))?};
-            let (q_width, kv_width) = (self.heads * HEAD_DIM, self.kv_heads * HEAD_DIM);
-            let project = |name: &str, column: usize, heads: usize| -> Result<Array> {
-                let x = qkv.slice(0, ids.len(), column, heads * HEAD_DIM)?;
-                w.norm(
-                    &x.reshape(ids.len() * heads, HEAD_DIM)?,
-                    &format!("{p}.self_attn.{name}_norm"),
-                    1e-6,
-                )?
-                .reshape(ids.len(), heads * HEAD_DIM)?
-                .rope(heads, &angles)
-            };
-
-            let q = project("q", 0, self.heads)?;
-            let k = project("k", q_width, self.kv_heads)?;
-            let v = qkv.slice(0, ids.len(), q_width + kv_width, kv_width)?;
-            hidden = hidden.add(&w.linear(
-                &q.attention_at(
-                    &k,
-                    &v,
-                    self.heads,
-                    self.kv_heads,
-                    true,
-                    w.attention_precision,
-                )?,
-                &format!("{p}.self_attn.o_proj"),
-            )?)?;
-            let normalized = w.norm(&hidden, &format!("{p}.post_attention_layernorm"), 1e-6)?;
-            // The gate and up halves from one product, gated as the down projection packs them.
-            let gate_up = if packed {Array::concat(&[
-                w.linear(&normalized,&format!("{p}.mlp.gate_proj"))?,
-                w.linear(&normalized,&format!("{p}.mlp.up_proj"))?,
-            ], true)?}else{w.linear(&normalized, &format!("{p}.mlp.gate_up_proj"))?};
-            hidden = hidden.add(&w.linear_gated(&gate_up, &format!("{p}.mlp.down_proj"))?)?;
+            hidden=self.run_text_block(w,packed,layer,hidden,&angles,trace.as_ref())?;
             if let Some(p)=last_pass.as_mut(){p.leave(layer);} else if let Some(p)=pass.as_mut(){p.leave(layer);}
 
             if probe {
@@ -544,6 +639,7 @@ impl MetalTextEncoder {
                 if !safe {return Err(Error::new(format!("unsafe or unverified pressure/paging at text block {layer}")));}
             }
 
+            if let Some(t)=&trace{t.tensor(layer,"hidden_block_output",&hidden,true)?;}
             if capture.contains(&layer) {
                 layers.push((
                     layer,

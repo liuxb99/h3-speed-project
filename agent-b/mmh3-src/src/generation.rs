@@ -2391,3 +2391,90 @@ fn native_reference_encoder_bf16_oracle() {
         println!("bf16_vs={name} global={:.8} token18={:.8} token81={:.8}",cosine(&out.data,&values),rows[18].1,rows[81].1);rows.sort_by(|a,b|a.1.total_cmp(&b.1));println!("bf16_vs={name} min_rows={:?}",&rows[..5]);
     }
 }
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+#[ignore = "existing checkpoints and same exact private 421-token input; explicit bounded trace or same-input block replay"]
+fn native_reference_encoder_trace() {
+    use mmh3_core::picture::reference_size;
+    use mmh3_core::tokenizer::Tokenizer;
+    use mmh3_core::vision::{PromptReference, VisionGrid, vision_prompt};
+    use mmh3_core::tensor::Tensor;
+    use mmh3_metal::{text_encoder::MetalTextEncoder,vision::MetalVisionEncoder,LinearPrecision,AttentionPrecision};
+    use std::io::Write;
+    let checkpoint=std::env::var("MMH3_TEXT_TRACE_CHECKPOINT").unwrap();
+    let ref_path=std::env::var("MMH3_NVFP4_TEST_REF").unwrap();
+    let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
+    let picture=load_picture(Path::new(&ref_path)).unwrap();
+    let (rw,rh)=reference_size(picture.width,picture.height,512,288);
+    let picture=picture.resize(rw,rh).to_tensor();
+    let prompt=vision_prompt(&Tokenizer::h3(),&prompt,&[PromptReference::Picture(VisionGrid::for_picture(rh,rw))]);
+    assert_eq!(prompt.ids.len(),421);
+    assert_eq!(std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref(),Ok("1"));
+    mmh3_metal::set_allocation_limit(4usize<<30);
+    let start=std::time::Instant::now();
+    let file=SafeTensors::open(Path::new(&checkpoint)).unwrap();
+    let mut text=MetalTextEncoder::load_bounded(&file).unwrap();
+    text.read_once();text.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();
+    let dev=mmh3_metal::Device::shared().unwrap();
+    let [_,_,swap0,pressure0]=mmh3_metal::host_memory();let outs0=mmh3_metal::vm_counters()[5];
+    assert_eq!(pressure0,Some(1));
+    let replay=std::env::var_os("MMH3_TEXT_TRACE_REPLAY_INPUT");
+    let output=if let Some(path)=replay {
+        let layer=std::env::var("MMH3_TEXT_TRACE_REPLAY_LAYER").unwrap().parse::<usize>().unwrap();
+        let bytes=std::fs::read(path).unwrap();assert_eq!(bytes.len(),421*5120*4);
+        let data=bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>();
+        assert!(data.iter().all(|v|v.is_finite()));
+        let input=Tensor::new(vec![421,5120],data);
+        println!("text trace same-input block replay layer={layer}");
+        text.trace_text_block(&input,&prompt.positions,layer).unwrap()
+    } else {
+        let reference={let mut v=MetalVisionEncoder::load(&file).unwrap();v.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();v.encode(&picture).unwrap()};
+        dev.release_idle().unwrap();
+        assert_eq!(mmh3_metal::host_memory()[3],Some(1));
+        text.encode_prompt(&prompt,&[reference],&[]).unwrap().context
+    };
+    assert_eq!(output.shape,[421,5120]);assert!(output.data.iter().all(|v|v.is_finite()));
+    let dir=std::env::var_os("MMH3_METAL_TEXT_TRACE_DIR").unwrap();
+    let mut f=std::io::BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(Path::new(&dir).join("final-context.f32")).unwrap());
+    for v in output.data{f.write_all(&v.to_le_bytes()).unwrap();}f.flush().unwrap();
+    drop(text);drop(file);let receipt=dev.release_idle().unwrap();
+    let [_,fp,swap,pressure]=mmh3_metal::host_memory();let outs=mmh3_metal::vm_counters()[5];
+    println!("text_trace complete elapsed_ms={} peak={} receipt={receipt:?} footprint={fp:?} swap={swap:?} pressure={pressure:?} swapouts={outs:?}",start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
+    assert!(matches!((pressure,swap,swap0,outs,outs0),(Some(1),Some(s),Some(s0),Some(o),Some(o0)) if s.saturating_sub(s0)<=512*(1<<20)&&o.saturating_sub(o0)<=16384));
+}
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "CPU-only comparison of two explicit local trace directories; no model load"]
+fn native_reference_trace_compare() {
+    use std::collections::BTreeMap;
+    let one=std::env::var_os("MMH3_TRACE_COMPARE_REFERENCE").unwrap();
+    let two=std::env::var_os("MMH3_TRACE_COMPARE_CANDIDATE").unwrap();
+    let files=|dir:&std::ffi::OsStr| {
+        std::fs::read_dir(dir).unwrap().map(|p|p.unwrap()).filter(|p|p.file_type().unwrap().is_file()).filter_map(|p|{
+            let name=p.file_name().into_string().ok()?;
+            if !name.ends_with(".f32"){return None;}
+            Some((name,p.path()))
+        }).collect::<BTreeMap<_,_>>()
+    };
+    let refs=files(&one);let candidates=files(&two);
+    let mut compared=0;
+    for (name,from) in refs{
+        let Some(to)=candidates.get(&name) else{continue;};
+        let a=std::fs::read(from).unwrap();let b=std::fs::read(to).unwrap();
+        assert_eq!(a.len(),b.len(),"{name}");assert!(a.len()>0 && a.len()%4==0);
+        let(mut xx,mut yy,mut xy,mut err,mut max)=(0f64,0f64,0f64,0f64,0f64);
+        for (x,y) in a.chunks_exact(4).zip(b.chunks_exact(4)){
+            let(x,y)=(f32::from_le_bytes(x.try_into().unwrap())as f64,f32::from_le_bytes(y.try_into().unwrap())as f64);
+            assert!(x.is_finite()&&y.is_finite(),"{name}");let delta=x-y;
+            xx+=x*x;yy+=y*y;xy+=x*y;err+=delta*delta;max=max.max(delta.abs());
+        }
+        let cos=if xx>0.&&yy>0.{Some(xy/(xx*yy).sqrt())}else{None};
+        let rel=if xx>0.{Some((err/xx).sqrt())}else{None};
+        println!("same_name_trace={name} cosine={cos:?} relative_l2={rel:?} max_abs={max:.8} values={}",a.len()/4);
+        compared+=1;
+    }
+    assert!(compared>0,"no comparable traces");
+    println!("trace_records_compared={compared}; name/shape match only; layout equivalence and numerical quality require separate verification");
+}

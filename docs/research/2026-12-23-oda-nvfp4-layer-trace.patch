@@ -1,0 +1,107 @@
+diff --git a/native/src/models/qwen3vl/qwen3vl.cpp b/native/src/models/qwen3vl/qwen3vl.cpp
+index fe377a6..919bc1a 100644
+--- a/native/src/models/qwen3vl/qwen3vl.cpp
++++ b/native/src/models/qwen3vl/qwen3vl.cpp
+@@ -32,7 +32,11 @@
+ #include <condition_variable>
+ #include <cstring>
+ #include <exception>
+-#include <fstream>
++#include <fstream>
++#include <cstdlib>
++#include <cstdio>
++#include <type_traits>
++#include <cmath>
+ #include <mutex>
+ #include <stdexcept>
+ #include <string>
+@@ -41,6 +45,31 @@
+ 
+ namespace h3::text_encoder {
+ 
++namespace {
++bool oracle_layer(int layer){return layer==0 || layer==39 || layer==44 || layer==48 || layer==49;}
++template<class T> void oracle_capture(int layer,const char* stage,const T* p,int begin,int rows,int cols,cudaStream_t stream,bool every=false,bool full=false){
++  const char* dir=std::getenv("H3_ORACLE_TRACE_DIR");
++  if(!dir || (!every && !oracle_layer(layer)))return;
++  if(rows<=0 || cols<=0)throw std::runtime_error("invalid oracle trace extent");
++  auto write=[&](const std::string& name,const T* ptr,std::size_t count){
++    auto path=std::filesystem::path(dir)/name;
++    if(std::filesystem::exists(path))throw std::runtime_error("oracle trace output exists");
++    std::vector<T> host(count);
++    CUDA_CHECK(cudaMemcpyAsync(host.data(),ptr,count*sizeof(T),cudaMemcpyDeviceToHost,stream));
++    CUDA_CHECK(cudaStreamSynchronize(stream));
++    std::ofstream output(path,std::ios::binary);
++    for(const T& v:host){float x;if constexpr(std::is_same_v<T,float>)x=v;else x=__bfloat162float(v);if(!std::isfinite(x))throw std::runtime_error("nonfinite oracle trace");output.write(reinterpret_cast<const char*>(&x),sizeof(x));}
++    output.close();if(!output)throw std::runtime_error("oracle trace write failed");
++  };
++  if(full && layer==48 && begin==0 && rows==421){
++    char name[128];std::snprintf(name,sizeof(name),"L%02d.%s.full.%dx%d.f32",layer,stage,rows,cols);write(name,p,std::size_t(rows)*cols);
++  }
++  for(int r:{18,41,81}){
++    if(r<begin || r>=begin+rows)continue;
++    char name[128];std::snprintf(name,sizeof(name),"L%02d.%s.r%d.%d.f32",layer,stage,r,cols);write(name,p+std::size_t(r-begin)*cols,cols);
++  }
++}
++}
+ enum class Nvfp4Mode : std::uint8_t { native, bf16_dequant, emulate };
+ 
+ struct Encoder {
+@@ -373,7 +402,9 @@ void run_lm_layer(nn::Ctx& c, int index, const Config& cfg, const LayerT& w, con
+         norm_proj(qkv_w, w.ln1, begin, n, 0, c.is_measuring() ? nullptr : qkv.slice(begin, n).data, false);
+       }
+     }
+-    attend_lm(c, is_single_kv_slot ? 0 : index, index, cfg, w.q_norm, w.k_norm, r, qkv, attn, prefix_kv, capture);
++    if (!c.is_measuring()) oracle_capture(index,"qkv",qkv.data,0,r.rows,cfg.qkv_rows(),c.stream);
++    attend_lm(c, is_single_kv_slot ? 0 : index, index, cfg, w.q_norm, w.k_norm, r, qkv, attn, prefix_kv, capture);
++    if (!c.is_measuring()) oracle_capture(index,"attention",attn.data,0,r.rows,cfg.q_dim(),c.stream);
+     if (observe && !c.is_measuring()) obs->observe(obs->ctx, index, 1, attn.data, r.rows, cfg.q_dim(), c.stream);
+     {
+       auto sc = c.scope();
+@@ -393,6 +424,7 @@ void run_lm_layer(nn::Ctx& c, int index, const Config& cfg, const LayerT& w, con
+       auto gate_sc = c.scope();
+       norm_proj(prep(w.gate_up), w.ln2, begin, n, 2, act.data, true);
+     }
++    if (!c.is_measuring()) oracle_capture(index,"swiglu_diagnostic",act.data,begin,n,cfg.ffn,c.stream);
+     if (observe && !c.is_measuring()) obs->observe(obs->ctx, index, 3, act.data, n, cfg.ffn, c.stream);
+     {
+       auto down_sc = c.scope();
+@@ -524,7 +556,8 @@ void forward_lm_layer_nvfp4(nn::Ctx& c, int index, const Config& cfg, const Laye
+         auto coded_ws = c.alloc_ws(linear::nvfp4::coded_bytes(linear::Input::plain, n, cfg.hidden, proj_path));
+         linear::Coded xq{.rows = n, .cols = cfg.hidden};
+         if (!c.is_measuring()) {
+-          rms_norm_f32_to_bf16(h + std::size_t(begin) * cfg.hidden, ln, n, cfg.hidden, cfg.rms_eps, normed.data, c.stream);
++          rms_norm_f32_to_bf16(h + std::size_t(begin) * cfg.hidden, ln, n, cfg.hidden, cfg.rms_eps, normed.data, c.stream);
++          oracle_capture(index,swiglu?"post_norm":"input_norm",normed.data,begin,n,cfg.hidden,c.stream);
+           xq = linear::nvfp4::quantize(linear::Input::plain, normed.data, n, cfg.hidden, coded_ws.data, c.stream,
+                                        lw.hadamard, lw.smooth_scale, proj_path);
+         }
+@@ -539,8 +572,11 @@ void forward_lm_layer_nvfp4(nn::Ctx& c, int index, const Config& cfg, const Laye
+           xq = linear::nvfp4::quantize(linear::Input::plain, x, n, lw.cols, coded_ws.data, c.stream, lw.hadamard,
+                                        lw.smooth_scale, path);
+         run_nvfp4_gemm(c, xq, lw, delta.data, path, false, emulate);
+-        if (!c.is_measuring())
++        if (!c.is_measuring()) {
++          oracle_capture(index,is_down?"down_proj":"o_proj",delta.data,begin,n,cfg.hidden,c.stream);
+           add_residual(h + std::size_t(begin) * cfg.hidden, delta.data, std::size_t(n) * cfg.hidden, c.stream);
++          oracle_capture(index,is_down?"after_mlp":"after_attention",h+std::size_t(begin)*cfg.hidden,begin,n,cfg.hidden,c.stream);
++        }
+       });
+ }
+ 
+@@ -1118,6 +1154,7 @@ void run_lm_layers(const Encoder& e, Arena& arena, const Layout& l, const Stack&
+ 
+   const auto exec_layer = [&](int layer, const std::byte* slot) {
+     nn::Ctx ctx = nn::Ctx::over(lm_base, lm_bytes, stream);
++    oracle_capture(layer,"input",h_ptr,0,s.rows,cfg.hidden,stream,false,true);
+     const WeightPrecision prec = e.host.precision;
+     if (prec == WeightPrecision::bf16) {
+       forward_lm_layer_bf16(ctx, layer, cfg, layer_bf16_at(slot, cfg), rows, h_ptr, kv_ptr, cap, plan.attn_chunk,
+@@ -1141,6 +1178,7 @@ void run_lm_layers(const Encoder& e, Arena& arena, const Layout& l, const Stack&
+       forward_lm_layer_int8(ctx, layer, cfg, layer_at(slot, cfg), rows, h_ptr, kv_ptr, cap, plan.attn_chunk,
+                             plan.mlp_chunk_rows, plan.is_single_kv_slot, obs);
+     }
++    oracle_capture(layer,"hidden_block_output",h_ptr,0,s.rows,cfg.hidden,stream,true);
+     if (layer < cfg.deepstack_count && !s.vision.empty()) {
+       __nv_bfloat16* ds_ptr = vout.deepstack[std::size_t(layer)];
+       if (plan.offload_ds12 && layer > 0) {
