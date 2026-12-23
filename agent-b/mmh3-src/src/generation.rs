@@ -2237,6 +2237,34 @@ fn pose_local_attention_policy_accepts_only_dense_or_sol() {
 
 #[cfg(all(test, feature = "metal"))]
 #[test]
+#[ignore = "CPU-only oracle input export; does not test Metal quality"]
+fn native_reference_encoder_oracle_input_only() {
+    use mmh3_core::picture::reference_size;
+    use mmh3_core::tokenizer::Tokenizer;
+    use mmh3_core::vision::{PromptReference, VisionGrid, vision_prompt};
+    let ref_path=std::env::var("MMH3_NVFP4_TEST_REF").unwrap();
+    let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
+    let picture=load_picture(Path::new(&ref_path)).unwrap();
+    let (rw,rh)=reference_size(picture.width,picture.height,512,288);
+    let resized=picture.resize(rw,rh);
+    let prompt=vision_prompt(&Tokenizer::h3(),&prompt,&[PromptReference::Picture(VisionGrid::for_picture(rh,rw))]);
+    assert_eq!(prompt.ids.len(),421,"reference preprocessing differs from A baseline");
+    {
+        let path=std::env::var_os("MMH3_NVFP4_ORACLE_INPUT").expect("explicit output path");
+        use std::io::Write;
+        let mut f=std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
+        let grid=VisionGrid::for_picture(rh,rw);
+        assert_eq!(prompt.picture_starts.len(),1);
+        for v in [421u32,rw as u32,rh as u32,grid.width as u32,grid.height as u32,prompt.picture_starts[0] as u32,(prompt.picture_starts[0]+grid.tokens()) as u32] { f.write_all(&v.to_le_bytes()).unwrap(); }
+        for id in &prompt.ids {f.write_all(&id.to_le_bytes()).unwrap();}
+        for axis in 0..3 {for p in &prompt.positions {f.write_all(&(p[axis] as f32).to_le_bytes()).unwrap();}}
+        f.write_all(&resized.pixels).unwrap(); f.sync_all().unwrap();
+        println!("oracle_input tokens=421 resized={rw}x{rh} vision_span={}..{}",prompt.picture_starts[0],prompt.picture_starts[0]+grid.tokens());
+    }
+}
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
 #[ignore = "existing operator-supplied same-model checkpoints, prompt and reference; full native encoder only"]
 fn native_reference_encoder_nvfp4_vs_int8() {
     use mmh3_core::picture::reference_size;
@@ -2248,7 +2276,8 @@ fn native_reference_encoder_nvfp4_vs_int8() {
     let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
     let picture=load_picture(Path::new(&ref_path)).unwrap();
     let (rw,rh)=reference_size(picture.width,picture.height,512,288);
-    let picture=picture.resize(rw,rh).to_tensor();
+    let resized=picture.resize(rw,rh);
+    let picture=resized.to_tensor();
     let prompt=vision_prompt(&Tokenizer::h3(),&prompt,&[PromptReference::Picture(VisionGrid::for_picture(rh,rw))]);
     assert_eq!(prompt.ids.len(),421,"reference preprocessing differs from A baseline");
     assert_eq!(std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref(),Ok("1"));
@@ -2279,6 +2308,18 @@ fn native_reference_encoder_nvfp4_vs_int8() {
         layer_values.push(encoding.layers);
         let context=encoding.context;
         assert_eq!(context.shape,[421,5120]);assert!(context.data.iter().all(|v|v.is_finite()));
+        if let Some(dir)=std::env::var_os("MMH3_NVFP4_ORACLE_DIR") {
+            use std::io::Write;
+            let path=Path::new(&dir).join(if tier==0 {"mac-int8.f32"} else {"mac-nvfp4.f32"});
+            let mut f=std::io::BufWriter::new(std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap());
+            for v in &context.data {f.write_all(&v.to_le_bytes()).unwrap();} f.flush().unwrap();
+            let source=std::fs::read(Path::new(&dir).join(if tier==0 {"oda-int8.bf16"} else {"oda-nvfp4.bf16"})).unwrap();
+            assert_eq!(source.len(),421*5120*2);
+            let oda:Vec<f32>=source.chunks_exact(2).map(|b|f32::from_bits((u16::from_le_bytes([b[0],b[1]]) as u32)<<16)).collect();
+            let cos=|a:&[f32],b:&[f32]|{let(mut xy,mut xx,mut yy)=(0f64,0f64,0f64);for(&x,&y)in a.iter().zip(b){let(x,y)=(x as f64,y as f64);xy+=x*y;xx+=x*x;yy+=y*y;}xy/(xx*yy).sqrt()};
+            let mut rows:Vec<_>=context.data.chunks_exact(5120).zip(oda.chunks_exact(5120)).enumerate().map(|(i,(a,b))|(i,cos(a,b))).collect();
+            println!("crossplatform tier={tier} global={:.8} token18={:.8} token81={:.8}",cos(&context.data,&oda),rows[18].1,rows[81].1);rows.sort_by(|a,b|a.1.total_cmp(&b.1));println!("crossplatform tier={tier} worst={:?}",&rows[..5]);
+        }
         contexts.push(context.data);
         drop(text); drop(file);
         let released=dev.release_idle().unwrap();
