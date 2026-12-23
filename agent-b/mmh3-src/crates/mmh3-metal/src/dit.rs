@@ -245,6 +245,15 @@ enum BlockSparse<'a> {
     Veda(&'a VedaPass<'a>, usize),
 }
 
+// SOL keeps the video's packed rows in canvas order; the control branch's
+// projection and residual therefore have the original row mapping. Other
+// sparse methods are deliberately excluded until independently validated.
+fn controlled_attention_supported(
+    sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
+) -> bool {
+    sparse.is_none_or(|settings| matches!(settings.method, SparseMethod::Sol { .. }))
+}
+
 /// Refined prompt states retained on the GPU for an entire sampling run.
 /// Borrowing the model prevents changing adapters while these states are in use.
 pub struct PreparedText<'a> {
@@ -268,16 +277,27 @@ impl PreparedText<'_> {
         Ok(output)
     }
 
-    /// Experimental dense native ControlNet path. No sparse/sharded/ref-cache equivalence is
-    /// assumed. The projected clip can be reused across steps, but block states never are.
+    /// Experimental dense native ControlNet path. The projected clip can be reused across
+    /// steps, but block states never are.
     pub fn forward_controlled(
         &self,
         inputs: &DitInputs,
         control: &crate::controlnet::PreparedControl,
     ) -> Result<DitOutput> {
+        self.forward_controlled_sparse(inputs, control, None)
+    }
+
+    /// Experimental SOL on the original DiT only; the control branch remains dense in the
+    /// same canvas order. VSA, Veda, DWD and sharding are deliberately unsupported.
+    pub fn forward_controlled_sparse(
+        &self,
+        inputs: &DitInputs,
+        control: &crate::controlnet::PreparedControl,
+        sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
+    ) -> Result<DitOutput> {
         self.check_context(inputs)?;
         let (output, _) = self.model
-            .forward_inner(inputs, &[], None, &self.text, None, false, Some(control))?;
+            .forward_inner(inputs, &[], sparse, &self.text, None, false, Some(control))?;
         Ok(output)
     }
 
@@ -1177,9 +1197,9 @@ impl MetalDit {
         let width = c.hidden;
         if let Some(control) = control {
             if control.config != *c || control.target.as_slice() != inputs.video.shape
-                || sparse.is_some() || shard.is_some() || dwd
+                || !controlled_attention_supported(sparse) || shard.is_some() || dwd
             {
-                return Err(Error::new("ControlNet requires matching local dense DiT and latent".into()));
+                return Err(Error::new("ControlNet requires matching local dense or SOL DiT and latent".into()));
             }
         }
         let active_control = control.and_then(|control| {
@@ -1714,6 +1734,15 @@ impl MetalDit {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controlnet_attention_policy_keeps_canvas_order() {
+        use mmh3_core::dit::sparse::SparseAttention;
+        assert!(controlled_attention_supported(None));
+        assert!(controlled_attention_supported(Some(&SparseAttention::default())));
+        assert!(!controlled_attention_supported(Some(&SparseAttention::vsa(0.5))));
+        assert!(!controlled_attention_supported(Some(&SparseAttention::veda(0.5, 0.5))));
+    }
 
     #[test]
     fn ffn_row_tiles_are_ordered_bounded_and_include_final_row() {

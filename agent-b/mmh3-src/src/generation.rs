@@ -646,16 +646,16 @@ impl<'a> PoseRequest<'a> {
         let required = |name| options.get(name).copied().ok_or_else(|| format!("--{name} is required for experimental Pose"));
         let video = Path::new(required("pose-control")?);
         let checkpoint = Path::new(required("pose-controlnet")?);
-        if options.get("attention").copied() != Some("dense")
+        if !matches!(options.get("attention").copied(), Some("dense" | "sol"))
             || ["worker", "local-worker", "devices", "dwd", "draft-steps"].into_iter().any(|name| options.contains_key(name))
         {
-            return Err("experimental Metal Pose requires explicit --attention dense, no workers, DWD or draft steps".into());
+            return Err("experimental Metal Pose requires explicit --attention dense or sol, no workers, DWD or draft steps".into());
         }
         let time = [option_float(options, "pose-strength", 1.0)?, option_float(options, "pose-start", 0.0)?, option_float(options, "pose-end", 1.0)?];
         let [strength, start, end] = time;
-        if !strength.is_finite() || strength <= 0. || !(0.0..=1.0).contains(&start)
+        if !strength.is_finite() || strength < 0. || !(0.0..=1.0).contains(&start)
             || !(start..=1.0).contains(&end) {
-            return Err("Pose requires a positive finite strength and 0 <= start <= end <= 1".into());
+            return Err("Pose requires a nonnegative finite strength and 0 <= start <= end <= 1".into());
         }
         let budget = |name, max| -> Result<usize, Box<dyn Error>> {
             let mib = required(name)?.parse::<usize>()?;
@@ -673,6 +673,12 @@ impl<'a> PoseRequest<'a> {
 
     fn guard(&self, options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
         crate::metal::pose_resource_guard(options, self.checkpoint_bytes)
+    }
+
+    // Zero is the A/B negative control: apply the same resource gate and
+    // streaming choice but never encode, project, or inject the Pose video.
+    fn active(&self) -> bool {
+        self.schedule[0] > 0.0
     }
 }
 
@@ -1074,7 +1080,8 @@ pub(crate) fn sample_video(
     #[cfg(not(any(feature = "cuda", feature = "metal")))]
     let soundtrack_latents: Vec<Tensor> = Vec::new();
     #[cfg(feature = "metal")]
-    let pose_latent = pose_request.as_ref().map(|request| encode_pose(request, options, settings.shape)).transpose()?;
+    let pose_latent = pose_request.as_ref().filter(|request| request.active())
+        .map(|request| encode_pose(request, options, settings.shape)).transpose()?;
     #[cfg(feature = "metal")]
     let pose_control = pose_request.as_ref().zip(pose_latent.as_ref()).map(|(request, latent)| -> Result<_, Box<dyn Error>> {
         request.guard(options)?;
@@ -1296,15 +1303,16 @@ pub(crate) fn sample_video(
                             let prepared = prepared
                                 .as_ref()
                                 .ok_or("a step to take here and no DiT to take it")?;
+                            if let Some(pose) = &pose_request {
+                                pose.guard(options)?;
+                            }
                             if dwd && step + 1 == steps {
                                 let (outputs, features) =
                                     prepared.forward_dwd(&inputs, step_sparse.as_ref())?;
                                 video_features = Some(features);
                                 outputs
                             } else if let Some(control) = &pose_control {
-                                let pose = pose_request.as_ref().ok_or("missing Pose request")?;
-                                pose.guard(options)?;
-                                prepared.forward_controlled(&inputs, control)?
+                                prepared.forward_controlled_sparse(&inputs, control, step_sparse.as_ref())?
                             } else {
                                 prepared.forward(&inputs, &[], step_sparse.as_ref())?
                             }
@@ -2195,4 +2203,34 @@ fn pose_cache_publication_is_non_overwriting() {
     publish_pose_cache(staging.path(), &target, &key, &second).unwrap();
     assert_eq!(key.read(&SafeTensors::open(&target).unwrap()).unwrap(), first);
     assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 1);
+}
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+fn pose_local_attention_policy_accepts_only_dense_or_sol() {
+    // Only parser policy: an existing regular file suffices for metadata.
+    // No model/Metal initialization is called by PoseRequest::parse.
+    let opts = |attention: &'static str| HashMap::from([
+        ("attention", attention), ("pose-control", "Cargo.toml"),
+        ("pose-controlnet", "Cargo.toml"), ("pose-rgb-budget-mib", "96"),
+        ("pose-block-budget-mib", "768"),
+    ]);
+    assert!(PoseRequest::parse(&opts("dense")).unwrap().is_some());
+    assert!(PoseRequest::parse(&opts("sol")).unwrap().is_some());
+    let mut zero = opts("sol");
+    zero.insert("pose-strength", "0");
+    assert!(!PoseRequest::parse(&zero).unwrap().unwrap().active());
+    zero.insert("pose-strength", "1");
+    assert!(PoseRequest::parse(&zero).unwrap().unwrap().active());
+    zero.insert("pose-strength", "-1");
+    assert!(PoseRequest::parse(&zero).is_err());
+    for rejected in ["vsa", "veda", ""] {
+        assert!(PoseRequest::parse(&opts(rejected)).is_err());
+    }
+    let mut worker = opts("sol");
+    worker.insert("worker", "unused");
+    assert!(PoseRequest::parse(&worker).is_err());
+    let mut no_attention = opts("sol");
+    no_attention.remove("attention");
+    assert!(PoseRequest::parse(&no_attention).is_err());
 }

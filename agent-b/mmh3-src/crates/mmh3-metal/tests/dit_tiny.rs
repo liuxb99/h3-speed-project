@@ -849,5 +849,23 @@ fn pruned_pose_reaches_native_dense_dit_without_changing_baseline() {
     assert_ne!(other.video, out.video);
     let restored = context.forward(&inputs, &[], None).unwrap();
     assert_eq!(restored.video, base.video);
+    // Same packed row order with SOL on the main DiT. Force routing at tiny
+    // sequence length only in this fixture; production keeps its normal threshold.
+    let sol = mmh3_core::dit::sparse::SparseAttention {
+        min_tokens: 0,
+        start_fraction: 0.0,
+        ..Default::default()
+    };
+    let base_sol = context.forward(&inputs, &[], Some(&sol)).unwrap();
+    let inactive_sol = context.forward_controlled_sparse(&inputs, &zero, Some(&sol)).unwrap();
+    assert_eq!(inactive_sol.video, base_sol.video);
+    assert_eq!(inactive_sol.audio, base_sol.audio);
+    let active_sol = context.forward_controlled_sparse(&inputs, &active, Some(&sol)).unwrap();
+    assert!(active_sol.video.iter().all(|x| x.is_finite() && x.abs() < 1e3));
+    assert_ne!(active_sol.video, base_sol.video);
+    let other_sol = context.forward_controlled_sparse(&inputs, &different, Some(&sol)).unwrap();
+    assert_ne!(other_sol.video, active_sol.video);
+    assert!(context.forward_controlled_sparse(&inputs, &active,
+        Some(&mmh3_core::dit::sparse::SparseAttention::vsa(0.5))).is_err());
     std::fs::remove_dir_all(dir).unwrap();
 }

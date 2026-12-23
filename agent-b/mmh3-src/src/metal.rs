@@ -290,11 +290,11 @@ fn pose_bounded_dit(
     if keeps_models
         || !options.contains_key("out")
         || !options.contains_key("pose-controlnet")
-        || options.get("attention").copied() != Some("dense")
+        || !matches!(options.get("attention").copied(), Some("dense" | "sol"))
         || ["worker", "local-worker", "devices", "dwd", "draft-steps"]
             .into_iter().any(|key| options.contains_key(key))
     {
-        return Err("bounded DiT requires an isolated dense single-shot Metal Pose CLI".into());
+        return Err("bounded DiT requires an isolated dense or SOL single-shot Metal Pose CLI".into());
     }
     Ok(true)
 }
@@ -408,6 +408,11 @@ mod pose_resource_tests {
         assert!(!pose_bounded_dit(&opts, false, false).unwrap());
         assert!(pose_bounded_dit(&opts, true, false).unwrap());
         assert!(pose_bounded_dit(&opts, true, true).is_err());
+        opts.insert("attention", "sol");
+        assert!(pose_bounded_dit(&opts, true, false).unwrap());
+        opts.insert("attention", "vsa");
+        assert!(pose_bounded_dit(&opts, true, false).is_err());
+        opts.insert("attention", "sol");
         opts.insert("worker", "localhost");
         assert!(pose_bounded_dit(&opts, true, false).is_err());
         opts.remove("pose-control");
