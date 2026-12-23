@@ -22,6 +22,79 @@ use std::path::Path;
 /// `usage` is what an argument this does not understand is answered with.
 #[cfg(any(feature = "cuda", feature = "metal"))]
 pub fn run(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Error>> {
+    #[cfg(feature="metal")]
+    if let Ok(group)=std::env::var("MMH3_METAL_POSE_STRENGTH_GROUP") {
+        return run_pose_strength_group(arguments,usage,&group);
+    }
+    run_single(arguments,usage)
+}
+
+#[cfg(feature="metal")]
+fn run_pose_strength_group(arguments: &[String], usage: &'static str, group: &str) -> Result<(),Box<dyn Error>> {
+    let env_one=|k|std::env::var(k).as_deref()==Ok("1");
+    if !env_one("MMH3_METAL_POSE_RESEARCH") || !env_one("MMH3_METAL_POSE_DYNAMIC_VETO")
+        || !env_one("MMH3_METAL_PHASE_ADMISSION") || !env_one("MMH3_METAL_POSE_BOUNDED_DIT")
+        || crate::generation::keeps_models() || std::env::var_os("MMH3_DIRECTOR_RECEIPT_DIR").is_some()
+    { return Err("native pose sweep requires explicit isolated bounded dynamic research".into()); }
+    let arg_index=|key:&str|->Result<usize,Box<dyn Error>> {
+        let found:Vec<_>=arguments.iter().enumerate().filter(|(_,a)|a.as_str()==key).map(|(i,_)|i+1).collect();
+        if found.len()!=1 || found[0]>=arguments.len() { return Err(format!("pose sweep needs one {key} value").into()); }
+        Ok(found[0])
+    };
+    for (k,expected) in [("--width","1344"),("--height","768"),("--frames","22"),("--pose-strength","1"),("--vram-budget","23")] {
+        if arguments[arg_index(k)?]!=expected {return Err(format!("pose sweep requires {k} {expected}").into());}
+    }
+    let _=arg_index("--lora-strength")?;
+    use std::os::unix::fs::MetadataExt;
+    let identity=|path:&Path|->Result<(u64,u64,u64,i64,i64),Box<dyn Error>>{
+        let m=std::fs::metadata(path)?;
+        if !m.is_file() {return Err("pose sweep source is not a regular file".into());}
+        Ok((m.dev(),m.ino(),m.len(),m.mtime(),m.mtime_nsec()))
+    };
+    let mut input_identities=Vec::new();
+    for k in ["--dit","--lora","--reference","--prompt-file","--pose-control","--pose-controlnet","--video-vae","--text-encoder","--audio-vae"] {
+        let p=std::fs::canonicalize(&arguments[arg_index(k)?])?;
+        let id=identity(&p)?;
+        input_identities.push((p,id));
+    }
+    let check_inputs=||->Result<(),Box<dyn Error>>{
+        for (p,id) in &input_identities {
+            if identity(p)?!=*id {return Err("pose sweep source identity changed".into());}
+        }
+        Ok(())
+    };
+    let out_index=arg_index("--out")?;
+    let pose_index=arg_index("--pose-strength")?;
+    let stem=Path::new(&arguments[out_index]);
+    let base=stem.file_stem().and_then(|s|s.to_str()).ok_or("invalid pose sweep output name")?;
+    let parent=stem.parent().ok_or("invalid pose sweep output directory")?;
+    if stem.exists() {return Err("pose sweep base file already exists".into());}
+    let strengths:Vec<(&str,&str)>=match group {
+        "all"=>vec![("0.8","08"),("1.0","10"),("1.2","12")],
+        "edges"=>vec![("0.8","08"),("1.2","12")],
+        _=>return Err("pose strength group must be all or edges".into()),
+    };
+    let paths:Vec<_>=strengths.iter().map(|(_,suffix)|parent.join(format!("{base}-pose{suffix}.mp4"))).collect();
+    if paths.iter().any(|p|p.exists()) {return Err("pose sweep output already exists".into());}
+    let guard=crate::generation::PoseSweepGuard::begin()?;
+    for ((strength,_),path) in strengths.into_iter().zip(paths) {
+        check_inputs()?;
+        let mut args=arguments.to_vec();
+        args[out_index]=path.to_str().ok_or("non-UTF8 output")?.into();
+        args[pose_index]=strength.into();
+        eprintln!("native_pose_sweep_member pose_strength={strength} out={}",path.display());
+        run_single(&args,usage)?;
+    }
+    check_inputs()?;
+    drop(guard);
+    // Commands have completed; release only this process's idle pool.
+    crate::metal::phase_memory("after_pose_sweep")?;
+    Ok(())
+}
+
+#[cfg(any(feature = "cuda", feature = "metal"))]
+fn run_single(arguments: &[String], usage: &'static str) -> Result<(), Box<dyn Error>> {
+
     use crate::generation::{SampledVideo, sample_video};
     use mmh3_core::generation::FPS;
     #[cfg(feature = "cuda")]

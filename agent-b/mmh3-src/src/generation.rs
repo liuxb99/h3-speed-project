@@ -98,6 +98,48 @@ pub fn keeps_models() -> bool {
     KEEPS_MODELS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+// Isolated same-thread sweep only. The public server's resident table and
+// production model-loading policy remain untouched. All inputs/LoRA strength
+// in a group are fixed by the CLI wrapper; only pose strength/output changes.
+#[cfg(feature="metal")]
+thread_local! {
+    static POSE_SWEEP_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static POSE_SWEEP_DIT: std::cell::RefCell<Option<crate::resident::Dit>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature="metal")]
+pub(crate) struct PoseSweepGuard;
+#[cfg(feature="metal")]
+impl PoseSweepGuard {
+    pub(crate) fn begin() -> Result<Self, Box<dyn Error>> {
+        if POSE_SWEEP_ACTIVE.with(|a|a.replace(true)) {
+            return Err("nested native pose sweep refused".into());
+        }
+        Ok(Self)
+    }
+}
+#[cfg(feature="metal")]
+impl Drop for PoseSweepGuard {
+    fn drop(&mut self) {
+        POSE_SWEEP_DIT.with(|s|drop(s.borrow_mut().take()));
+        POSE_SWEEP_ACTIVE.with(|a|a.set(false));
+    }
+}
+#[cfg(feature="metal")]
+fn pose_sweep_active()->bool { POSE_SWEEP_ACTIVE.with(|a|a.get()) }
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+fn isolated_pose_sweep_scope_is_non_nested_and_releases_on_drop() {
+    assert!(!pose_sweep_active());
+    let guard=PoseSweepGuard::begin().unwrap();
+    assert!(pose_sweep_active());
+    assert!(PoseSweepGuard::begin().is_err());
+    drop(guard);
+    assert!(!pose_sweep_active());
+    assert!(POSE_SWEEP_DIT.with(|s|s.borrow().is_none()));
+}
+
 /// A machine this run may borrow, and what it may be asked for.
 pub struct Machine {
     pub address: String,
@@ -1493,6 +1535,15 @@ pub(crate) fn sample_video(
     // A process that keeps its models puts the DiT back into the table of its device, so that the
     // request after this one runs its steps on the weights, the patches and the GPU buffers that
     // are already on the device instead of reading the checkpoint again.
+    #[cfg(feature="metal")]
+    if pose_sweep_active() {
+        if dit_key.is_some() { return Err("pose sweep must own isolated bounded DiT".into()); }
+        if let Some(model)=dit.take() {
+            model.device().synchronize()?;
+            POSE_SWEEP_DIT.with(|s|*s.borrow_mut()=Some(model));
+            eprintln!("native_pose_sweep_retained_bounded_dit=true");
+        }
+    }
     #[cfg(any(feature = "cuda", feature = "metal"))]
     if let (Some(dit), Some(key)) = (dit.take(), dit_key.take()) {
         crate::resident::Table::new(crate::resident::current_device())
@@ -2102,6 +2153,15 @@ fn taken_dit(
     dit_file: &str,
 ) -> Result<(crate::resident::Dit, Option<crate::resident::DitKey>), Box<dyn Error>> {
     let plain = || load_dit(options, "dit", dit_file);
+    #[cfg(feature="metal")]
+    if pose_sweep_active() {
+        if let Some(dit)=POSE_SWEEP_DIT.with(|s|s.borrow_mut().take()) {
+            eprintln!("native_pose_sweep_reused_bounded_dit_and_lora=true");
+            return Ok((dit,None));
+        }
+        return Ok((plain()?,None));
+    }
+
     if !keeps_models()
         // Veda's predictor is a part of a DiT that a load sets, and the session of a worker never
         // carries one.
