@@ -2478,3 +2478,45 @@ fn native_reference_trace_compare() {
     assert!(compared>0,"no comparable traces");
     println!("trace_records_compared={compared}; name/shape match only; layout equivalence and numerical quality require separate verification");
 }
+
+#[cfg(all(test,feature="metal"))]
+#[test]
+#[ignore = "CPU-only native RMSNorm independent check on actual existing gamma bytes and captured row"]
+fn native_reference_norm_oracle() {
+    use mmh3_core::{direct_file::DirectFile,numeric::bf16_to_f32,safetensors::{SafeTensors,DType}};
+    let root=std::env::var_os("MMH3_TRACE_NORM_ROOT").unwrap();
+    let root=Path::new(&root);
+    let base=std::env::var("MMH3_NVFP4_BF16_CHECKPOINT").unwrap();
+    let packed=std::env::var("MMH3_NVFP4_TEST_CHECKPOINT").unwrap();
+    let read_row=|dir:&str,stage:&str|{
+        let bytes=std::fs::read(root.join(dir).join(format!("L48.{stage}.r81.5120.f32"))).unwrap();
+        assert_eq!(bytes.len(),5120*4);
+        bytes.chunks_exact(4).map(|b|f32::from_le_bytes(b.try_into().unwrap())as f64).collect::<Vec<_>>()
+    };
+    for (norm,stage,input) in [("input_layernorm","input_norm","input"),("post_attention_layernorm","post_norm","after_attention")] {
+        let mut gammas=Vec::new();
+        for (path,dir) in [(&base,"bf16-slab-replay"),(&packed,"nvfp4-replay")] {
+            let file=SafeTensors::open(Path::new(path)).unwrap();
+            let reader=DirectFile::open_buffered(Path::new(path)).unwrap();assert!(reader.has_cache_bypass());
+            let name=format!("model.layers.48.{norm}.weight");
+            let info=file.get(&name).unwrap();assert_eq!(info.dtype,DType::BF16);assert_eq!(info.shape,[5120]);
+            let mut raw=vec![0;info.byte_count()];
+            assert_eq!(reader.read_at(file.file_offset(info),&mut raw).unwrap(),raw.len());
+            let gamma:Vec<_>=raw.chunks_exact(2).map(|v|bf16_to_f32(u16::from_le_bytes(v.try_into().unwrap()))as f64).collect();
+            let x=read_row(dir,input);let observed=read_row(dir,stage);
+            let rms=(x.iter().map(|x|x*x).sum::<f64>()/x.len()as f64+1e-6).sqrt();
+            let expected:Vec<_>=x.iter().zip(&gamma).map(|(&x,&g)|x*g/rms).collect();
+            let norm=expected.iter().map(|x|x*x).sum::<f64>();
+            let err=expected.iter().zip(&observed).map(|(&a,&b)|(a-b).powi(2)).sum::<f64>();
+            let max=expected.iter().zip(&observed).map(|(&a,&b)|(a-b).abs()).fold(0f64,f64::max);
+            let rel=(err/norm).sqrt();
+            println!("actual_cpu_rmsnorm {dir} {stage} relative_l2={rel:.10} max_abs={max:.10}");
+            assert!(rel<1e-6,"Metal norm differs from same weight/input CPU reference");
+            gammas.push(gamma);
+        }
+        let a=&gammas[0];let b=&gammas[1];let xx=a.iter().map(|x|x*x).sum::<f64>();let yy=b.iter().map(|x|x*x).sum::<f64>();
+        let xy=a.iter().zip(b).map(|(&a,&b)|a*b).sum::<f64>();
+        let err=a.iter().zip(b).map(|(&a,&b)|(a-b).powi(2)).sum::<f64>();
+        println!("actual_weight_gamma {norm} cosine={:.9} relative_l2={:.9}",xy/(xx*yy).sqrt(),(err/xx).sqrt());
+    }
+}
