@@ -180,10 +180,13 @@ pub fn load_dit(
         );
     }
     if let Some(path) = model_file(options, "lora", &["loras"])? {
-        let count = dit.add_lora(
-            &SafeTensors::open(Path::new(&path))?,
-            option_float(options, "lora-strength", 1.0)?,
-        )?;
+        let file = SafeTensors::open(Path::new(&path))?;
+        let strength = option_float(options, "lora-strength", 1.0)?;
+        let count = if bounded {
+            dit.add_lora_uncached(&file, strength)?
+        } else {
+            dit.add_lora(&file, strength)?
+        };
         println!("added {count} LoRA adapters from {path}");
     }
 

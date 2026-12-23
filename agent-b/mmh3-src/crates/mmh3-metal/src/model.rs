@@ -1119,6 +1119,21 @@ impl Weights {
 
     /// Adds the LoRA layers of `file` as adapters and returns how many there are.
     pub fn add_lora(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
+        self.add_lora_with_reader(file, strength, None)
+    }
+
+    /// One-shot bounded mode owns this descriptor; it never invalidates files
+    /// or releases another process's cache.
+    pub fn add_lora_uncached(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
+        let reader = mmh3_core::direct_file::DirectFile::open_buffered(file.path())?;
+        if !reader.has_cache_bypass() {
+            return Err(Error::new("LoRA cache bypass refused".into()));
+        }
+        self.add_lora_with_reader(file, strength, Some(&reader))
+    }
+
+    fn add_lora_with_reader(&mut self, file: &SafeTensors, strength: f32,
+        reader: Option<&mmh3_core::direct_file::DirectFile>) -> Result<usize> {
         if !strength.is_finite() {
             return Err(Error::new("LoRA strength must be finite".into()));
         }
@@ -1135,12 +1150,12 @@ impl Weights {
             };
 
             let load = |name: &str| -> Result<Tensor> {
-                Tensor::load(
-                    file,
-                    file.get(name)
-                        .ok_or_else(|| Error::new(format!("missing LoRA tensor {name}")))?,
-                )
-                .map_err(Error::new)
+                let info = file.get(name)
+                    .ok_or_else(|| Error::new(format!("missing LoRA tensor {name}")))?;
+                match reader {
+                    Some(reader) => Tensor::load_uncached(file, info, reader),
+                    None => Tensor::load(file, info),
+                }.map_err(Error::new)
             };
 
             let down = load(&info.name)?;

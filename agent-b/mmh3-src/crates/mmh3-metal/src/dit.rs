@@ -666,6 +666,14 @@ impl MetalDit {
     /// FastH3's, which brings the VSA gates. Returns the number of layers with an adapter and of
     /// tensors replaced or added.
     pub fn add_lora(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
+        self.add_lora_inner(file, strength, false)
+    }
+
+    pub fn add_lora_uncached(&mut self, file: &SafeTensors, strength: f32) -> Result<usize> {
+        self.add_lora_inner(file, strength, true)
+    }
+
+    fn add_lora_inner(&mut self, file: &SafeTensors, strength: f32, uncached: bool) -> Result<usize> {
         const PREFIX: &str = "diffusion_model.";
         let mut replaced = 0;
         for info in file.tensors() {
@@ -698,7 +706,11 @@ impl MetalDit {
             self.time_table = self.weights.host("adaln_t_table")?;
             Self::split_output_heads(&self.config, &mut self.weights)?;
         }
-        let added = self.weights.add_lora(file, strength)? + replaced;
+        let added = if uncached {
+            self.weights.add_lora_uncached(file, strength)?
+        } else {
+            self.weights.add_lora(file, strength)?
+        } + replaced;
         if added == 0 {
             return Err(Error::new("no LoRA layers or tensors found".into()));
         }
