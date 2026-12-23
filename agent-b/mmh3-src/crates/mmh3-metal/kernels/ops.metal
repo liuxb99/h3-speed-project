@@ -52,6 +52,25 @@ kernel void embedding_i8_row_scales(device const char *rows [[buffer(0)]],
                                      uint i [[thread_position_in_grid]]) {
     if (i < p[0]) out[i] = float(rows[i]) * scales[i / p[1]];
 }
+
+// Decode a bounded output-row tile to reusable temporary FP16 storage for
+// the existing matrix-unit product. Rows beyond the last tile are zero padded.
+kernel void nvfp4_unpack_tile(device const uchar *weight [[buffer(0)]],
+                              device const uchar *scale [[buffer(1)]],
+                              device half *tile [[buffer(2)]],
+                              constant uint *p [[buffer(3)]],
+                              uint i [[thread_position_in_grid]]) {
+    const uint k=p[0], tile_rows=p[1], first=p[2], n=p[3];
+    if (i >= tile_rows*k) return;
+    const uint row=first+i/k, col=i%k;
+    if (row>=n) {tile[i]=half(0.0f); return;}
+    const uint block=col/16;
+    const uint tiles=(k/16+3)/4;
+    const uint scale_index=((row/128)*tiles+block/4)*512+(row%32)*16+((row%128)/32)*4+block%4;
+    const uchar byte=weight[row*(k/2)+col/2];
+    const uchar code=(col&1)?(byte&15):(byte>>4);
+    tile[i]=half(nvfp4_e2m1(code)*nvfp4_e4m3(scale[scale_index])*as_type<float>(p[4]));
+}
 float load_value(device const uchar *x, uint i, uint type) {
     if (type == 0)
         return ((device const float *)x)[i];

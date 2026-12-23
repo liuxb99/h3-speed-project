@@ -7,6 +7,7 @@ use std::path::Path;
 #[test]
 #[ignore = "requires operator-provided existing NVFP4 checkpoint; one real matrix only"]
 fn real_qwen_projection_fused_without_expanded_weights() {
+    mmh3_metal::set_allocation_limit(256usize<<20);
     let filename = std::env::var("MMH3_NVFP4_TEST_CHECKPOINT").unwrap();
     let file = SafeTensors::open(Path::new(&filename)).unwrap();
     let reader = DirectFile::open_buffered(Path::new(&filename)).unwrap();
@@ -54,6 +55,12 @@ fn real_qwen_projection_fused_without_expanded_weights() {
         assert!(rel<1e-4,"Metal/CPU numerical mismatch {rel}");
         let reused=w.product(&x).unwrap().to_f32().unwrap();
         assert_eq!(result,reused,"reused packed buffers changed output");
+        let tile_start=std::time::Instant::now();
+        let tile=w.product_tiled(&x).unwrap().to_f32().unwrap();
+        let (mut delta,mut norm)=(0f64,0f64);for (&a,&b) in tile.iter().zip(&result){delta+=(a as f64-b as f64).powi(2);norm+=(b as f64).powi(2);}
+        let error=(delta/norm).sqrt();
+        println!("Q tiled vs original reference relative L2={error:.8} elapsed_ms={} peak_metal_bytes={}",tile_start.elapsed().as_millis(),device.stats().peak_allocated_bytes);
+        assert!(error<0.001);
     }
     device.synchronize().unwrap();
     let end=device.release_idle().unwrap();
@@ -63,6 +70,7 @@ fn real_qwen_projection_fused_without_expanded_weights() {
 #[test]
 #[ignore = "requires operator-provided existing NVFP4 checkpoint; one AWQ matrix only"]
 fn real_awq_down_projection_with_optional_input_scale() {
+    mmh3_metal::set_allocation_limit(256usize<<20);
     use mmh3_core::numeric::bf16_to_f32;
     let path=std::env::var("MMH3_NVFP4_TEST_CHECKPOINT").unwrap();
     let f=SafeTensors::open(Path::new(&path)).unwrap();
@@ -102,6 +110,9 @@ fn real_awq_down_projection_with_optional_input_scale() {
         let rel=(err/norm).sqrt(); let bad=(raw_err/norm).sqrt();
         println!("real AWQ {n}x{k}: rel_l2={rel:.8}, ignored-prescale negative control={bad:.6}, elapsed_ms={}, peak_metal_bytes={}",start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
         assert!(rel<1e-4 && bad>rel*100., "prescale effect not established");
+        let tile_start=std::time::Instant::now();let tile=w.product_tiled(&x).unwrap().to_f32().unwrap();
+        let (mut delta,mut norm)=(0f64,0f64);for(&a,&b)in tile.iter().zip(&y){delta+=(a as f64-b as f64).powi(2);norm+=(b as f64).powi(2);}
+        let error=(delta/norm).sqrt();println!("AWQ tiled reference relative L2={error:.8} elapsed_ms={} peak_metal_bytes={}",tile_start.elapsed().as_millis(),dev.stats().peak_allocated_bytes); assert!(error<0.001);
     }
     dev.synchronize().unwrap(); let end=dev.release_idle().unwrap();
     println!("AWQ initial={initial:?}, after fence={end:?}, peak={}",dev.stats().peak_allocated_bytes);

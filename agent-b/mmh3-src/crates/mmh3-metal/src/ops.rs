@@ -47,6 +47,13 @@ impl PackedNvfp4 {
     }
 
     pub fn product(&self, a: &Array) -> Result<Array> {
+        if std::env::var("MMH3_METAL_NVFP4_TILED").as_deref()==Ok("1") {
+            return self.product_tiled(a);
+        }
+        self.product_reference(a)
+    }
+
+    pub fn product_reference(&self, a:&Array)->Result<Array> {
         if a.cols != self.inputs || !std::sync::Arc::ptr_eq(&a.device().0,&self.packed.0.device.0) {
             return Err(Error::new("NVFP4 product shapes or devices differ".into()));
         }
@@ -54,6 +61,35 @@ impl PackedNvfp4 {
         a.device().run("nvfp4_packed_product", &[&a.buffer,&self.packed,&self.scales,&out.buffer,self.awq.as_ref().unwrap_or(&self.scales)],
             &[a.rows as u32,self.outputs as u32,self.inputs as u32,self.global.to_bits(),u32::from(self.awq.is_some())],
             out.len().div_ceil(8),true)?;
+        Ok(out)
+    }
+
+    /// Decode output rows in at most 16 MiB of temporary FP16 weights, then
+    /// use the existing Metal matrix unit operation. Packed buffers remain the
+    /// only full-height weights. Synchronize before overwriting each scratch tile.
+    pub fn product_tiled(&self,a:&Array)->Result<Array> {
+        if a.cols!=self.inputs || !std::sync::Arc::ptr_eq(&a.device().0,&self.packed.0.device.0)
+            || !a.device().supports_tensor_ops() || self.global>65504.0/(448.*6.) {
+            return Err(Error::new("bounded NVFP4 tiled product not supported for this shape/device/scale".into()));
+        }
+        let row_bytes=self.inputs.checked_mul(2).ok_or_else(||Error::new("NVFP4 tile row overflow".into()))?;
+        let max_rows=(16usize<<20)/row_bytes;
+        if max_rows==0 {return Err(Error::new("NVFP4 tile row exceeds 16 MiB".into()));}
+        let tile_rows=self.outputs.min((max_rows/64).max(1).saturating_mul(64).min(1024).min(max_rows));
+        let scratch=a.device().alloc(tile_rows*row_bytes,None)?;
+        let activated=self.awq.as_ref().map(|buf| a.mul(&Array{buffer:buf.clone(),rows:1,cols:self.inputs})).transpose()?;
+        let x=activated.as_ref().unwrap_or(a);
+        let out=Array::empty(a.device(),a.rows,self.outputs)?;
+        for first in (0..self.outputs).step_by(tile_rows) {
+            a.device().run("nvfp4_unpack_tile", &[&self.packed,&self.scales,&scratch],
+                &[self.inputs as u32,tile_rows as u32,first as u32,self.outputs as u32,self.global.to_bits()],tile_rows*self.inputs,false)?;
+            let part=x.linear_half(&scratch,tile_rows)?;
+            let remaining=(self.outputs-first).min(tile_rows);
+            let part=if remaining!=tile_rows {part.slice(0,a.rows,0,remaining)?}else{part};
+            a.device().run("copy_rows", &[&part.buffer,&out.buffer],
+                &[part.len() as u32,remaining as u32,self.outputs as u32,0,first as u32],part.len(),false)?;
+            a.device().synchronize()?;
+        }
         Ok(out)
     }
 

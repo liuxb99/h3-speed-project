@@ -2234,3 +2234,70 @@ fn pose_local_attention_policy_accepts_only_dense_or_sol() {
     no_attention.remove("attention");
     assert!(PoseRequest::parse(&no_attention).is_err());
 }
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+#[ignore = "existing operator-supplied same-model checkpoints, prompt and reference; full native encoder only"]
+fn native_reference_encoder_nvfp4_vs_int8() {
+    use mmh3_core::picture::reference_size;
+    use mmh3_core::tokenizer::Tokenizer;
+    use mmh3_core::vision::{PromptReference, VisionGrid, vision_prompt};
+    use mmh3_metal::{text_encoder::MetalTextEncoder,vision::MetalVisionEncoder,LinearPrecision,AttentionPrecision};
+    let paths=[std::env::var("MMH3_NVFP4_TEST_INT8").unwrap(),std::env::var("MMH3_NVFP4_TEST_CHECKPOINT").unwrap()];
+    let ref_path=std::env::var("MMH3_NVFP4_TEST_REF").unwrap();
+    let prompt=std::fs::read_to_string(std::env::var("MMH3_NVFP4_TEST_PROMPT").unwrap()).unwrap();
+    let picture=load_picture(Path::new(&ref_path)).unwrap();
+    let (rw,rh)=reference_size(picture.width,picture.height,512,288);
+    let picture=picture.resize(rw,rh).to_tensor();
+    let prompt=vision_prompt(&Tokenizer::h3(),&prompt,&[PromptReference::Picture(VisionGrid::for_picture(rh,rw))]);
+    assert_eq!(prompt.ids.len(),421,"reference preprocessing differs from A baseline");
+    assert_eq!(std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref(),Ok("1"));
+    mmh3_metal::set_allocation_limit(4usize<<30);
+    let mut reference_values=Vec::new();let mut contexts=Vec::new();let mut layer_values=Vec::new();
+    for (tier,path) in paths.iter().enumerate() {
+        let start=std::time::Instant::now();
+        let file=SafeTensors::open(Path::new(path)).unwrap();
+        let mut text=MetalTextEncoder::load_bounded(&file).unwrap();
+        text.read_once(); text.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();
+        let dev=mmh3_metal::Device::shared().unwrap();
+        let ref_embeddings={
+            let vision_start=std::time::Instant::now();
+            let mut v=MetalVisionEncoder::load(&file).unwrap();
+            v.set_precision(LinearPrecision::Int8,AttentionPrecision::Fp16).unwrap();
+            let emb=v.encode(&picture).unwrap();
+            let mut values=vec![emb.merged.to_f32().unwrap()];
+            for deep in &emb.deepstack {values.push(deep.to_f32().unwrap());}
+            assert!(values.iter().flatten().all(|v|v.is_finite()));
+            reference_values.push(values);
+            println!("tier={tier} visual_tokens={} vision_ms={} peak_metal={}",emb.tokens,vision_start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
+            emb
+        };
+        let released=dev.release_idle().unwrap();
+        println!("tier={tier} vision_owner_dropped idle_pool_receipt={released:?}");
+        assert_eq!(mmh3_metal::host_memory()[3],Some(1),"memory pressure not normal after vision encoding");
+        let encoding=text.encode_prompt(&prompt,&[ref_embeddings],&[0,9,19,29,39,49]).unwrap();
+        layer_values.push(encoding.layers);
+        let context=encoding.context;
+        assert_eq!(context.shape,[421,5120]);assert!(context.data.iter().all(|v|v.is_finite()));
+        contexts.push(context.data);
+        drop(text); drop(file);
+        let released=dev.release_idle().unwrap();
+        let [_,fp,swap,pressure]=mmh3_metal::host_memory();
+        println!("tier={tier} complete_tokens=421 elapsed_ms={} receipt={released:?} peak={} footprint={fp:?} swap={swap:?} pressure={pressure:?}",start.elapsed().as_millis(),dev.stats().peak_allocated_bytes);
+    }
+    let cosine=|a:&[f32],b:&[f32]|{assert_eq!(a.len(),b.len());let(mut xy,mut xx,mut yy)=(0f64,0f64,0f64);for(&x,&y)in a.iter().zip(b){let(x,y)=(x as f64,y as f64);xy+=x*y;xx+=x*x;yy+=y*y;}xy/(xx*yy).sqrt()};
+    assert_eq!(reference_values[0].len(),reference_values[1].len());
+    for(i,(a,b)) in reference_values[0].iter().zip(&reference_values[1]).enumerate(){let c=cosine(a,b);println!("visual_output={i} cosine={c:.8}");assert!(c>0.995,"visual parity below gate");}
+    let global=cosine(&contexts[0],&contexts[1]);
+    let mut per_token:Vec<_>=contexts[0].chunks_exact(5120).zip(contexts[1].chunks_exact(5120)).enumerate().map(|(index,(a,b))| (index,cosine(a,b),a.iter().map(|&x| (x as f64).powi(2)).sum::<f64>().sqrt(),b.iter().map(|&x| (x as f64).powi(2)).sum::<f64>().sqrt())).collect();
+    per_token.sort_by(|a,b|a.1.total_cmp(&b.1));
+    let min=per_token[0].1;
+    for &(i,c,n0,n1) in per_token.iter().take(5){println!("worst_token index={i} id={} position={:?} modality={:?} cosine={c:.6} norm_int8={n0:.6} norm_nvfp4={n1:.6}",prompt.ids[i],prompt.positions[i],prompt.modalities.get(i));}
+    for ((l0,a),(l1,b)) in layer_values[0].iter().zip(&layer_values[1]){
+        assert_eq!(l0,l1);
+        let min=a.data.chunks_exact(5120).zip(b.data.chunks_exact(5120)).map(|(a,b)|cosine(a,b)).fold(1.0f64,f64::min);
+        println!("layer_comparison={l0} global_cosine={:.6} min_token={min:.6}",cosine(&a.data,&b.data));
+    }
+    println!("full text+reference context cosine={global:.6} minimum_per_token={min:.6}");
+    assert!(global>0.98 && min>0.95,"end-to-end context parity gate failed");
+}

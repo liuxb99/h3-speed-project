@@ -447,6 +447,13 @@ impl MetalTextEncoder {
             .map(|stream| stream.pass(w, 0..self.layers))
             .transpose()?;
 
+        // Optional native phase probe for explicit one-shot encoder validation.
+        // Memory pressure and actual change in paging are observed, never an
+        // estimated free-page or file-cache credit. Keep the allocation cap.
+        let probe=std::env::var("MMH3_METAL_TEXT_PHASE_PROBE").as_deref()==Ok("1");
+        let swap_start=if probe {crate::host_memory()[2]} else {None};
+        let swapouts_start=if probe {crate::vm_counters()[5]} else {None};
+
         for layer in 0..self.layers {
             if let Some(pass) = &mut pass {
                 pass.enter(layer)?;
@@ -496,6 +503,15 @@ impl MetalTextEncoder {
             hidden = hidden.add(&w.linear_gated(&gate_up, &format!("{p}.mlp.down_proj"))?)?;
             if let Some(pass) = &mut pass {
                 pass.leave(layer);
+            }
+
+            if probe {
+                w.device.synchronize()?;
+                let [rss,footprint,swap,pressure]=crate::host_memory();
+                let [free,cache,anon,wired,compressed,swapouts]=crate::vm_counters();
+                eprintln!("text_phase tier_packed={} layer={} free={free:?} file_backed={cache:?} anonymous={anon:?} wired={wired:?} compressed={compressed:?} swap={swap:?} swapouts={swapouts:?} pressure={pressure:?} rss={rss:?} footprint={footprint:?} metal_peak={}",self.nvfp4,layer,w.device.stats().peak_allocated_bytes);
+                let safe=matches!((pressure,swap,swap_start,swapouts,swapouts_start),(Some(1),Some(s),Some(s0),Some(o),Some(o0)) if s.saturating_sub(s0)<=512*(1<<20) && o.saturating_sub(o0)<=16384);
+                if !safe {return Err(Error::new(format!("unsafe or unverified pressure/paging at text block {layer}")));}
             }
 
             if capture.contains(&layer) {
