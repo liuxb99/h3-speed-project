@@ -523,6 +523,29 @@ impl MetalVideoDecoder {
         })
     }
 
+    /// Explicit task-local T1 decode from the already loaded video decoder.
+    /// No picture VAE, no lazy weight load, no replacement of the cached decoder.
+    pub fn decode_resident_video_still(&self, latent: &Tensor) -> Result<Tensor> {
+        if self.is_picture() || self.weights.get().is_none() ||
+            self.channels!=24 || latent.shape.len()!=4 || latent.shape[0]!=24 ||
+            latent.shape[1]!=1 || latent.shape[2]==0 || latent.shape[3]==0 ||
+            latent.shape[2]>64 || latent.shape[3]>64 ||
+            latent.shape[2]%2!=0 || latent.shape[3]%2!=0 ||
+            !latent.data.iter().all(|v|v.is_finite()) {
+            return Err(Error::new("video still requires an already resident video VAE and exact bounded T1 latent".into()));
+        }
+        let output=self.decode(latent,false);
+        // Even a decode failure must fence before the serialized owner can
+        // accept another task. This is not a bounded-time GPU cancellation.
+        self.device.synchronize()?;
+        let pixels=output?.pixels;
+        if pixels.shape.as_slice()!=[3,1,latent.shape[2]*16,latent.shape[3]*16] ||
+           !pixels.data.iter().all(|v|v.is_finite()) {
+            return Err(Error::new("video still decoder returned invalid pixels".into()));
+        }
+        Ok(pixels)
+    }
+
     /// The whole video as YUV 4:2:0, which is what a machine with no device of its own asks for.
     /// It cannot blend the chunks, so the blending happens here, where they already are.
     ///
