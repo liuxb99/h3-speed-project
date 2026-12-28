@@ -130,7 +130,8 @@ mod tests {
         // tokens and can select the same local index but different attention
         // context. Even a toy attention with identical video values and one
         // register can differ simply from normalization multiplicity.
-        let video_patch=4;
+        let video_patch=crate::vae::TEMPORAL_RATIO;
+        assert_eq!(video_patch,4);
         let native=(1usize,video_patch-1);
         let repeated=(5usize,3usize);
         assert_eq!(native.1,repeated.1);
