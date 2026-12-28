@@ -124,6 +124,7 @@ impl AttentionPrecision {
 pub type Result<T> = std::result::Result<T, Error>;
 
 unsafe extern "C" {
+    fn mmh3_metal_sha256_bytes(source: *const c_void, length: usize, output: *mut u8) -> i32;
     fn mmh3_metal_error() -> *const c_char;
     fn mmh3_metal_out_of_memory() -> bool;
     fn mmh3_metal_create(source: *const c_char, tensor_source: *const c_char) -> *mut c_void;
@@ -681,4 +682,25 @@ pub fn vm_counters() -> [Option<u64>; 6] {
 pub fn footprint_peak_bytes() -> Option<u64> {
     let value = unsafe { mmh3_metal_footprint_peak() };
     (value != u64::MAX).then_some(value)
+}
+
+/// Native OS SHA-256, no Metal allocation and no external process.
+pub fn sha256_bytes(bytes:&[u8])->Result<String>{
+    let mut out=[0u8;32];
+    // SAFETY: the immutable input slice and 32-byte output remain valid
+    // for the whole synchronous CryptoKit call. No pointer is retained.
+    if unsafe{mmh3_metal_sha256_bytes(bytes.as_ptr().cast(),bytes.len(),out.as_mut_ptr())}!=1 {
+        return Err(Error::new("native SHA256 failed".into()));
+    }
+    Ok(out.iter().map(|x|format!("{x:02x}")).collect())
+}
+
+#[cfg(test)]
+mod managed_session_hash_tests {
+    use super::*;
+    #[test]
+    fn standard_small_sha256_vectors_without_device(){
+        assert_eq!(sha256_bytes(b"").unwrap(),"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        assert_eq!(sha256_bytes(b"abc").unwrap(),"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
 }
