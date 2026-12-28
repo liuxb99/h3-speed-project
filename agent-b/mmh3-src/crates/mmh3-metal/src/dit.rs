@@ -173,6 +173,7 @@ fn shard_error(error: ExchangeError) -> Error {
 /// prompt.
 pub struct MetalDit {
     weights: Weights,
+    source: (std::path::PathBuf,usize,String),
     config: DitConfig,
     time_table: Tensor,
     inv_freq: Vec<f32>,
@@ -272,6 +273,15 @@ pub struct DitOutput {
 }
 
 impl MetalDit {
+    /// Actual source path/size/prefix retained at load time, not a newly
+    /// opened path or caller-supplied identity. Byte SHA remains run authority.
+    pub fn resident_source(&self)->(&std::path::Path,usize,&str) {
+        (&self.source.0,self.source.1,&self.source.2)
+    }
+    pub fn resident_precision(&self)->(crate::LinearPrecision,crate::AttentionPrecision) {
+        (self.weights.linear_precision,self.weights.attention_precision)
+    }
+
     /// Read-only task preflight; prevents preparing text on a streaming
     /// video model. This is not memory admission or a new checkpoint load.
     pub fn video_still_resident_ready(&self) -> bool {
@@ -300,7 +310,7 @@ impl MetalDit {
             )));
         }
         let config = DitConfig::of(file, prefix)?;
-        Self::from_weights(Weights::load(file, prefix)?, config, None)
+        Self::from_weights(Weights::load(file, prefix)?, config, None, (file.path().to_path_buf(),file.file_size(),prefix.to_owned()))
     }
 
     /// `load`, or, without the room for the whole DiT, a DiT that reads its blocks on the way and
@@ -350,19 +360,21 @@ impl MetalDit {
             )
             .collect();
         let stream = Stream::new("DiT blocks", files, units, give_up);
-        Self::from_weights(weights, config, Some(stream))
+        Self::from_weights(weights, config, Some(stream), (file.path().to_path_buf(),file.file_size(),prefix.to_owned()))
     }
 
     fn from_weights(
         mut weights: Weights,
         config: DitConfig,
         stream: Option<Stream>,
+        source: (std::path::PathBuf,usize,String),
     ) -> Result<Self> {
         Self::split_output_heads(&config, &mut weights)?;
         let time_table = weights.host("adaln_t_table")?;
         let inv_freq = weights.host("rope.inv_freq")?.data;
         Ok(Self {
             weights,
+            source,
             config,
             time_table,
             inv_freq,
@@ -1122,6 +1134,11 @@ impl MetalDit {
             !inputs.references.is_empty() || !inputs.context_modalities.is_empty() ||
             inputs.video.shape.len()!=4 || inputs.video.shape[1]!=1 ||
             inputs.video.shape[2]>64 || inputs.video.shape[3]>64 ||
+            inputs.video.shape[2]==0 || inputs.video.shape[3]==0 ||
+            inputs.video.data.len()!=24*inputs.video.shape[2]*inputs.video.shape[3] ||
+            inputs.context.shape.len()!=2 || inputs.context.shape[0]==0 || inputs.context.shape[0]>4096 ||
+            inputs.context.shape[1]!=c.text_dim ||
+            inputs.context.data.len()!=inputs.context.shape[0]*c.text_dim ||
             inputs.audio.shape.as_slice()!=[32,2,0] || !inputs.audio.data.is_empty() ||
             !inputs.shift_video.is_finite() || inputs.shift_video<=0.0 ||
             !inputs.video.data.iter().all(|v|v.is_finite()) ||
