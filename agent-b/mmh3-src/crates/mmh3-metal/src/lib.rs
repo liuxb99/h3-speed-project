@@ -356,6 +356,11 @@ pub fn existing_device() -> Option<Device> {
 }
 
 impl Device {
+    /// Exact native context/queue owner identity, not just device name.
+    pub fn same_context(&self,other:&Self)->bool {
+        Arc::ptr_eq(&self.0,&other.0)
+    }
+
     pub fn supports_tensor_ops(&self) -> bool {
         // SAFETY: this device owns the live native context.
         unsafe { mmh3_metal_supports_tensor_ops(self.0.0.as_ptr()) }
