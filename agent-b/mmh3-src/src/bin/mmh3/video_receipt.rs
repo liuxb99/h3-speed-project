@@ -50,21 +50,47 @@ impl Run {
     }
 }
 
+fn sequence_args(args: &[String]) -> Result<Option<(&str,&str)>> {
+    if !args.iter().any(|a| matches!(a.split('=').next().unwrap_or(""),"--sequence-manifest"|"--sequence-sha256")) {
+        return Ok(None);
+    }
+    if args.len()!=4 || args[0]!="--sequence-manifest" || args[2]!="--sequence-sha256" ||
+        !Path::new(&args[1]).is_absolute() || !mmh3_core::video_session::sha256_text(&args[3]) {
+        return Err("exact sequence-manifest PATH sequence-sha256 SHA (no other arguments) required".into());
+    }
+    Ok(Some((&args[1],&args[3])))
+}
+
 pub fn generate(args: &[String], usage: &'static str) -> Result<()> {
+    let sequence=sequence_args(args)?;
+    if sequence.is_some() && (!cfg!(feature="metal-managed-video") ||
+        std::env::var("MMH3_DIRECTOR_REQUIRE_LEASE").as_deref()!=Ok("1")) {
+        return Err("sequence requires enrolled managed Metal entry".into());
+    }
     let dir = std::env::var_os("MMH3_DIRECTOR_RECEIPT_DIR");
     let intent = std::env::var("MMH3_DIRECTOR_INTENT_SHA256").ok();
     match (dir, intent) {
-        (None, None) => return mmh3::generate::run(args, usage),
+        (None, None) => {
+            if sequence.is_some(){return Err("sequence requires Director receipt and intent".into());}
+            return mmh3::generate::run(args, usage);
+        },
         (Some(dir), Some(intent)) => {
-            if !args.iter().any(|arg| arg == "--pose-control")
-                || args.iter().any(|arg| matches!(arg.split('=').next().unwrap_or(""), "--worker" | "--local-worker" | "--devices" | "--ffmpeg"))
+            if sequence.is_none() && (!args.iter().any(|arg| arg == "--pose-control")
+                || args.iter().any(|arg| matches!(arg.split('=').next().unwrap_or(""), "--worker" | "--local-worker" | "--devices" | "--ffmpeg")))
             {
                 return Err("Director receipt requires isolated local Metal Pose generation".into());
             }
             // No device is acquired before the existing generate guard. If generation
             // never creates a device, or crashes before finalization, no false release.
+            let manifest=match sequence {
+                Some((path,sha))=>Some(mmh3::managed_video_session::read_manifest(Path::new(path),sha)?),
+                None=>None,
+            };
             let run = Run::start(PathBuf::from(dir), intent)?;
-            let actual = mmh3::generate::run(args, usage);
+            let actual = match manifest {
+                Some(s)=>mmh3::managed_video_session::run(&s,&std::env::current_dir()?),
+                None=>mmh3::generate::run(args, usage),
+            };
             // Never allocate a fresh context merely to certify release.
             let result = mmh3_metal::existing_device()
                 .ok_or("no live Metal context to reconcile")
@@ -139,4 +165,20 @@ fn appliance_build_rejects_bare_video_without_runtime_marker() {
         assert_eq!(check_entry(managed, Some(command), false, false).is_err(), managed);
     }
     assert!(check_entry(managed, Some("generate"), true, true).is_ok());
+}
+
+#[test]
+fn sequence_exact_no_mixed_argv(){
+    let valid=vec!["--sequence-manifest".into(),"/private/approved/session.json".into(),
+                   "--sequence-sha256".into(),"a".repeat(64)];
+    assert!(sequence_args(&valid).unwrap().is_some());
+    for bad in [
+        vec!["--sequence-manifest".into()],
+        vec!["--sequence-manifest=/tmp/test".into()],
+        vec!["--sequence-sha256".into(),"b".repeat(64)],
+        {let mut v=valid.clone();v.push("--pose-control".into());v},
+        {let mut v=valid.clone();v[1]="relative.json".into();v},
+        {let mut v=valid.clone();v[3]="x".repeat(64);v}
+    ] {assert!(sequence_args(&bad).is_err());}
+    assert!(sequence_args(&["--pose-control".into()]).unwrap().is_none());
 }
