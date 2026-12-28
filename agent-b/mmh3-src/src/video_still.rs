@@ -11,6 +11,38 @@ use mmh3_core::tensor::Tensor;
 use mmh3_metal::dit::MetalDit;
 use mmh3_metal::vae::MetalVideoDecoder;
 use std::error::Error;
+use std::path::PathBuf;
+use crate::resident::{DitKey,VideoDecoderKey};
+use mmh3_metal::{LinearPrecision,AttentionPrecision};
+
+/// Actual existing cache identity plus the expected reviewed checkpoint
+/// paths/sizes/precision. The cached u64 digests are the existing protocol
+/// identities, not full authenticated SHA256. The enclosing managed task
+/// must separately bind a trusted complete checkpoint manifest.
+#[derive(Clone,Debug)]
+pub(crate) struct ResidentVideoBinding {
+    pub dit_key:DitKey,
+    pub decoder_key:VideoDecoderKey,
+    pub dit_path:PathBuf,
+    pub dit_bytes:usize,
+    pub decoder_path:PathBuf,
+    pub decoder_bytes:usize,
+    pub dit_precision:(LinearPrecision,AttentionPrecision),
+    pub decoder_precision:(LinearPrecision,AttentionPrecision),
+}
+impl ResidentVideoBinding {
+    pub(crate) fn verify<'a>(&self,dit:&'a MetalDit,decoder:&'a MetalVideoDecoder)
+        ->Result<mmh3_metal::dit::VideoStillBinding<'a>,Box<dyn Error>> {
+        if !self.dit_key.adapters.is_empty() || self.dit_bytes==0 || self.decoder_bytes==0 ||
+           !self.dit_path.is_absolute() || !self.decoder_path.is_absolute() {
+            return Err("first resident still requires exact unadapted reviewed video checkpoint metadata".into());
+        }
+        Ok(dit.bind_video_still(decoder,
+            (&self.dit_path,self.dit_bytes,""),
+            (&self.decoder_path,self.decoder_bytes,""),
+            self.dit_precision,self.decoder_precision,(self.decoder_key.1,self.decoder_key.2))?)
+    }
+}
 
 /// Takes ownership of existing resident objects, without changing their
 /// checkpoint, precision, adapters or device. No constructor loads weights.
@@ -19,19 +51,21 @@ pub struct ResidentVideoPair {
     dit: Option<MetalDit>,
     decoder: Option<MetalVideoDecoder>,
     pending: bool,
+    binding: ResidentVideoBinding,
 }
 impl ResidentVideoPair {
-    pub fn from_resident(dit: MetalDit,decoder: MetalVideoDecoder) -> Self {
-        Self { dit:Some(dit), decoder:Some(decoder), pending:false }
+    pub(crate) fn from_verified_cache(dit: MetalDit,decoder: MetalVideoDecoder,
+        binding:ResidentVideoBinding) -> Self {
+        Self { dit:Some(dit), decoder:Some(decoder), pending:false,binding }
     }
 
     pub fn is_pending(&self) -> bool { self.pending }
 
     /// Existing video session can take its exact original models back only
     /// after terminal fences. A held error must retain the pair.
-    pub fn into_resident(mut self) -> Result<(MetalDit,MetalVideoDecoder),Self> {
+    pub(crate) fn into_resident(mut self) -> Result<(ResidentVideoBinding,MetalDit,MetalVideoDecoder),Self> {
         if self.pending { return Err(self); }
-        Ok((self.dit.take().unwrap(),self.decoder.take().unwrap()))
+        Ok((self.binding.clone(),self.dit.take().unwrap(),self.decoder.take().unwrap()))
     }
 
     /// A fence success permits future work on this same pair; it does not
@@ -60,15 +94,13 @@ impl ResidentVideoPair {
             return Err("invalid explicit video still task".into());
         }
         let shape=GenerationShape::new_video_still(width,height)?;
-        if !self.dit.as_ref().unwrap().video_still_resident_ready() ||
-           !self.decoder.as_ref().unwrap().video_still_resident_ready() {
-            return Err("video still requires already loaded nonstreaming video weights and decoder".into());
-        }
+        self.binding.verify(self.dit.as_ref().unwrap(),self.decoder.as_ref().unwrap())?;
         if cancelled(){return Err("still cancelled before dispatch".into());}
         self.pending=true;
         let result=(|| -> Result<Tensor,Box<dyn Error>> {
             let dit=self.dit.as_ref().unwrap();
             let decoder=self.decoder.as_ref().unwrap();
+            let binding=self.binding.verify(dit,decoder)?;
             let prepared=dit.prepare_text(context)?;
             let mut noise=NormalSampler::new(seed);
             let dims=shape.video_latent_shape();
@@ -84,7 +116,7 @@ impl ResidentVideoPair {
                     keyframes:vec![],references:vec![],
                     sigma:sigma(i),shift_video:shift,shift_audio:1.0,
                 };
-                let out=prepared.forward_video_still(&inputs)?;
+                let out=prepared.forward_video_still(&inputs,&binding)?;
                 if out.video.len()!=latent.data.len() || !out.audio.is_empty() ||
                    !out.video.iter().all(|v|v.is_finite()) {
                     return Err("invalid still native velocity".into());
@@ -95,7 +127,7 @@ impl ResidentVideoPair {
                 }
             }
             if cancelled(){return Err("still cancelled before video VAE".into());}
-            let pixels=decoder.decode_resident_video_still(&latent)?;
+            let pixels=binding.decode(&latent)?;
             if cancelled(){return Err("still cancelled after video VAE".into());}
             Ok(pixels)
         })();
