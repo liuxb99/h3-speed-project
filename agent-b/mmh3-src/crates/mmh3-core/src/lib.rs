@@ -19,3 +19,5 @@ pub mod tokenizer;
 pub mod vae;
 pub mod vision;
 pub mod worker;
+
+pub mod video_session;
