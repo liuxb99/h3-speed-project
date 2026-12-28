@@ -102,7 +102,14 @@ pub fn run(s:&VideoSession,root:&Path)->Result<()>{
         encoder.set_precision(precision.0,precision.1)?;
         encoder.read_once();
         let ids=Tokenizer::h3().encode(&s.prompt);
-        let context=encoder.encode(&ids,&[])?.context;
+        let encoded=encoder.encode(&ids,&[]);
+        let fenced=mmh3_metal::existing_device().ok_or("missing existing text device")
+            .and_then(|d|d.synchronize().map_err(|_|"text encoder fence failed"));
+        if let Err(e)=fenced {
+            std::mem::forget(encoder);
+            return Err(e.into());
+        }
+        let context=encoded?.context;
         text.unchanged()?;
         context
     };
@@ -129,9 +136,9 @@ pub fn run(s:&VideoSession,root:&Path)->Result<()>{
         dit_precision:precision,decoder_precision:precision};
     let mut owner=Models::new_managed_video_sequence_owner(dit,decoder,&binding)?;
     let mut pair=owner.take_verified_video_still_pair(binding)?;
+    let audio_file=hold(&s.audio_vae)?;
+    let audio_decoder=MetalAudioDecoder::load(&audio_file.file,"")?;
     let result=(||->Result<()>{
-        let audio_file=hold(&s.audio_vae)?;
-        let audio_decoder=MetalAudioDecoder::load(&audio_file.file,"")?;
         audio_file.unchanged()?;
         for j in &s.jobs{
             if cancelled(root){return Err("session cancelled before job".into());}
@@ -173,6 +180,13 @@ pub fn run(s:&VideoSession,root:&Path)->Result<()>{
     // All outcome paths fence actual owned DiT/VAE before restoring. On an
     // uncertain fence keep the pair quarantined (Drop contract) and never
     // claim the Director terminal release; the outer wrapper requires zero.
+    let audio_fence=mmh3_metal::existing_device().ok_or("missing existing audio device")
+        .and_then(|d|d.synchronize().map_err(|_|"audio decoder fence failed"));
+    if let Err(e)=audio_fence {
+        std::mem::forget(audio_decoder);
+        return Err(e.into());
+    }
+    drop(audio_decoder);
     pair.fence()?;
     if let Err(held)=owner.return_verified_video_still_pair(pair){
         // Preserve a refused holder until process exit; no cached-owner
