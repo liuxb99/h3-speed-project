@@ -82,6 +82,20 @@ impl GenerationShape {
     }
 }
 
+/// Exact task-local compatibility decision, not a model switch or lease.
+/// The explicit off option selects the video VAE; without it existing callers
+/// preserve the old snapped-video behavior.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoTaskMode { LegacyVideo, ExplicitVideoStill }
+
+pub fn video_task_mode(frames: usize, image_vae: Option<&str>) -> Result<VideoTaskMode,String> {
+    match (frames,image_vae) {
+        (1,Some("off")) => Ok(VideoTaskMode::ExplicitVideoStill),
+        (_,None) | (_,Some("off")) => Ok(VideoTaskMode::LegacyVideo),
+        _ => Err("only task-local image-vae=off is supported on the video checkpoint".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,6 +103,10 @@ mod tests {
     #[test]
     fn explicit_video_still_geometry_never_changes_legacy_snap() {
         use crate::dit::layout::{PackedLayout, SegmentKind};
+        assert_eq!(video_task_mode(1,None).unwrap(),VideoTaskMode::LegacyVideo);
+        assert_eq!(video_task_mode(1,Some("off")).unwrap(),VideoTaskMode::ExplicitVideoStill);
+        assert_eq!(video_task_mode(22,Some("off")).unwrap(),VideoTaskMode::LegacyVideo);
+        assert!(video_task_mode(1,Some("on")).is_err());
         for (w,h) in [(512,512),(768,768),(1024,1024),(512,288)] {
             let p=GenerationShape::new_video_still(w,h).unwrap();
             assert_eq!((p.frames,p.latent_frames,p.audio_frames),(1,1,0));
