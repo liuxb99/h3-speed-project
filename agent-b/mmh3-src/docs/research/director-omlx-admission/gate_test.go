@@ -11,6 +11,7 @@ func TestStatusAdmissionSnapshots(t *testing.T){
     v:=Evaluate(s,snap(),36<<30);if !v.SnapshotEligible||v.Lease!="NOT_ACQUIRED"||v.AvailableBytes!=65536000000{t.Fatal(v)}
     for _,bad:=range []string{
         `{"status":"healthy"}`,
+        strings.Replace(good,`"version":"0.8.9"`,`"version":"0.9.0"`,1),
         strings.Replace(good,`"active_requests":0,`,"",1),
         strings.Replace(good,`"active_requests":0`,`"active_requests":0,"active_requests":1`,1),
         strings.Replace(good,`"waiting_requests":0`,`"waiting_requests":null`,1),
