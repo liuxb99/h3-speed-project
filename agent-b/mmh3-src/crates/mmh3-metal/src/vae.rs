@@ -738,11 +738,10 @@ impl MetalVideoDecoder {
             let tokens = cf * (th / 16) * (tw / 16) + self.registers + 1;
             (BATCH_TOKENS / tokens).max(1)
         } else {
-            std::env::var("MMH3_VAE_BATCH")
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(12)
+            // Video tiles are independent except for border blending handled below;
+            // batching fills the matrix units like the picture path.
+            let tokens = cf * (th / 16) * (tw / 16) + self.registers + 1;
+            (BATCH_TOKENS / tokens).max(1)
         };
         let places: Vec<(usize, usize)> = (0..rows.starts.len())
             .flat_map(|row| (0..columns.starts.len()).map(move |column| (row, column)))
@@ -888,12 +887,17 @@ impl MetalVideoDecoder {
             let canvas = match arrived {
                 Some(canvas) => canvas,
                 None => {
+                    let t0 = std::time::Instant::now();
                     let (canvas, tile) = self.fill_canvas(
                         latent,
                         &geometry,
                         chunk,
                         capture_first_tile && chunk == 0,
                     )?;
+                    eprintln!(
+                        "VAE-PHASES chunk {chunk}/{chunks} fill_canvas {:.3} s",
+                        t0.elapsed().as_secs_f64()
+                    );
                     if tile.is_some() {
                         first_tile = tile;
                     }
