@@ -9,7 +9,7 @@ use mmh3_metal::{Device, ops::Array, text_encoder::MetalTextEncoder, vision::Vis
 
 /// A language tower of two layers, 32 wide, with 8 tokens, and its embedding table. `name` keeps
 /// the checkpoints of tests that run at once apart.
-fn tiny_encoder(name: &str) -> (MetalTextEncoder, Vec<f32>) {
+fn tiny_encoder_file(name: &str) -> (std::path::PathBuf, Vec<f32>) {
     let mut tensors: Vec<(String, Tensor)> = Vec::new();
     let mut weight = |name: &str, rows: usize, cols: usize| {
         let salt = tensors.len();
@@ -64,11 +64,16 @@ fn tiny_encoder(name: &str) -> (MetalTextEncoder, Vec<f32>) {
         &[],
     )
     .unwrap();
+    (path, tensors[0].1.data.clone())
+}
+
+fn tiny_encoder(name: &str) -> (MetalTextEncoder, Vec<f32>) {
+    let (path, table) = tiny_encoder_file(name);
     let file = SafeTensors::open(&path).unwrap();
     // The encoder reads its weights from the file, so it goes once they are loaded.
     let encoder = MetalTextEncoder::load(&file).unwrap();
     std::fs::remove_file(&path).unwrap();
-    (encoder, tensors[0].1.data.clone())
+    (encoder, table)
 }
 
 #[test]
@@ -216,4 +221,23 @@ fn pictures_take_their_rows_positions_and_deepstack_features() {
         placed.context.data[before + 32..],
         embedded.context.data[before + 32..]
     );
+}
+
+#[test]
+fn bounded_weight_reuse_matches_dense_encoder_across_passes() {
+    let (path, _) = tiny_encoder_file("bounded");
+    let file = SafeTensors::open(&path).unwrap();
+    let bounded = MetalTextEncoder::load_bounded(&file).unwrap();
+    let dense = MetalTextEncoder::load(&file).unwrap();
+    for ids in [[2, 1, 5, 3], [3, 5, 1, 2]] {
+        let expected = dense.encode(&ids, &[0, 1]).unwrap();
+        let actual = bounded.encode(&ids, &[0, 1]).unwrap();
+        assert_eq!(actual.context.data, expected.context.data);
+        assert_eq!(actual.layers.len(), expected.layers.len());
+        for ((ai, a), (ei, e)) in actual.layers.iter().zip(&expected.layers) {
+            assert_eq!(ai, ei);
+            assert_eq!(a.data, e.data);
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
 }

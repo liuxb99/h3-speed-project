@@ -754,3 +754,26 @@ impl MetalVideoEncoder {
         Ok(output)
     }
 }
+
+/// The distinct VAE path for ControlNet's RGB canvas: normalized posterior mean without
+/// reference noise. The return tensor can be reused across diffusion steps and only with
+/// matching VAE and canvas/precision identity across requests.
+pub fn encode_control_canvas(encoder: &MetalVideoEncoder, clip: &Tensor) -> Result<Tensor> {
+    let [frames, height, width, 3] = clip.shape[..] else {
+        return Err(Error::new("ControlNet canvas must be [frames, height, width, RGB]".into()));
+    };
+    let elements = [frames, height, width, 3].into_iter().try_fold(1usize, usize::checked_mul);
+    if frames < 5 || (frames - 5) % 17 != 0 || height == 0 || width == 0
+        || height % 32 != 0 || width % 32 != 0 || elements != Some(clip.data.len())
+        || clip.data.iter().any(|&v| !(0.0..=1.0).contains(&v))
+    {
+        return Err(Error::new("invalid finite RGB canvas for the ControlNet VAE".into()));
+    }
+    let latent = encoder.encode_clip(clip)?.mean_latent();
+    let valid_shape = matches!(latent.shape[..], [c, t, h, w]
+        if c > 0 && t == MetalVideoEncoder::latent_frames(frames) && h == height / 16 && w == width / 16);
+    if !valid_shape || latent.data.iter().any(|v| !v.is_finite()) {
+        return Err(Error::new("invalid ControlNet latent from VAE".into()));
+    }
+    Ok(latent)
+}

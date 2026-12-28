@@ -37,6 +37,7 @@ unsafe extern "C" {
 pub struct DirectFile {
     file: File,
     direct: bool,
+    uncached: bool,
 }
 
 impl DirectFile {
@@ -53,7 +54,7 @@ impl DirectFile {
                 .custom_flags(O_DIRECT)
                 .open(path)
             {
-                return Ok(DirectFile { file, direct: true });
+                return Ok(DirectFile { file, direct: true, uncached: true });
             }
         }
         Self::open_buffered(path)
@@ -66,13 +67,16 @@ impl DirectFile {
         // SAFETY: plain advice on an open descriptor. A file system that refuses it is read
         // through the cache.
         #[cfg(target_os = "macos")]
-        unsafe {
-            fcntl(file.as_raw_fd(), F_NOCACHE, 1);
-        }
-        Ok(DirectFile {
-            file,
-            direct: false,
-        })
+        let uncached = unsafe { fcntl(file.as_raw_fd(), F_NOCACHE, 1) } == 0;
+        #[cfg(not(target_os = "macos"))]
+        let uncached = false;
+        Ok(DirectFile { file, direct: false, uncached })
+    }
+
+    /// Whether the OS accepted cache-bypass on this descriptor; distinct from requiring
+    /// aligned reads (Linux O_DIRECT). Does not measure system memory or cache residency.
+    pub fn has_cache_bypass(&self) -> bool {
+        self.uncached
     }
 
     pub fn is_direct(&self) -> bool {

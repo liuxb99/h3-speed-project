@@ -181,3 +181,34 @@ mod tests {
         );
     }
 }
+
+/// Decode a pre-sized, constant-rate pose clip for a native Metal control request. Unlike a
+/// prompt reference clip, this preserves the full generation timeline with no canvas fitting,
+/// resampling, audio decode, or frame filling. The caller must reserve RGB bytes before decode.
+#[cfg(feature = "metal")]
+pub(crate) fn load_control_canvas(
+    path: &Path,
+    frames: usize,
+    height: usize,
+    width: usize,
+    fps: usize,
+    rgb_bytes_budget: usize,
+) -> Result<Tensor, Box<dyn Error>> {
+    let mut file = Mp4File::open(path)?;
+    let track = file.track();
+    if frames == 0 || width == 0 || height == 0 || fps == 0
+        || track.samples.len() != frames || (track.fps() - fps as f64).abs() > 1e-6
+        || track.samples.iter().any(|sample| {
+            sample.duration == 0 || (f64::from(sample.duration) - f64::from(track.timescale) / fps as f64).abs() >= 1.0
+        })
+    {
+        return Err("Pose video frame count or FPS differs from the requested generation".into());
+    }
+    let decoded = mmh3_input_videotoolbox::decode_control_frames(
+        &mut file, frames, width, height, rgb_bytes_budget,
+    )?;
+    if decoded.shape != [frames, height, width, 3] {
+        return Err("Pose decoder output does not cover the requested frame grid".into());
+    }
+    Ok(decoded)
+}

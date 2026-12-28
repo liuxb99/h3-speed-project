@@ -1,5 +1,7 @@
 import CoreMedia
 import CoreVideo
+import CryptoKit
+import Darwin
 import Foundation
 import VideoToolbox
 
@@ -394,4 +396,29 @@ func decoderTake(
 @_cdecl("mmh3_vtdec_destroy")
 func decoderDestroy(_ pointer: UnsafeMutableRawPointer) {
     Unmanaged<Decoder>.fromOpaque(pointer).release()
+}
+
+// The Rust caller supplies an opened regular file, whose FD stays live through this call.
+// CryptoKit streams bounded chunks; F_NOCACHE prevents a multi-GB VAE file perturbing the host
+// page cache merely to derive an optional Pose cache identity.
+@_cdecl("mmh3_vt_sha256_fd")
+func sha256FileDescriptor(_ fd: Int32, _ bytes: UnsafeMutablePointer<UInt8>) -> Int32 {
+    do {
+        if Darwin.fcntl(fd, F_NOCACHE, 1) != 0 {
+            throw DecoderError.message("F_NOCACHE failed for Pose cache fingerprint")
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        try file.seek(toOffset: 0)
+        var hash = SHA256()
+        while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
+            hash.update(data: chunk)
+        }
+        for (index, byte) in hash.finalize().enumerated() {
+            bytes[index] = byte
+        }
+        return 0
+    } catch {
+        fail(error)
+        return -1
+    }
 }

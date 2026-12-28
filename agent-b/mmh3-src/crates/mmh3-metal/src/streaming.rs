@@ -56,8 +56,12 @@ struct Loader {
 }
 
 impl Loader {
-    fn start(files: &Files) -> Result<Self> {
-        let mut reader = UnitReader::new(files).map_err(read_error)?;
+    fn start(files: &Files, require_uncached: bool) -> Result<Self> {
+        let mut reader = if require_uncached {
+            UnitReader::require_uncached(files)
+        } else {
+            UnitReader::new(files)
+        }.map_err(read_error)?;
         let (requests, received) = channel::<(Unit, Arc<Region>)>();
         let (answer, answers) = channel();
         let thread = std::thread::Builder::new()
@@ -129,6 +133,8 @@ pub(crate) struct Stream {
     used: VecDeque<Arc<Region>>,
     /// How many of them there are, wherever they are.
     regions: usize,
+    max_regions: usize,
+    require_uncached: bool,
     /// Whether units may be kept back at all.
     keeps: bool,
 }
@@ -155,6 +161,8 @@ impl Stream {
             spare: Vec::new(),
             used: VecDeque::new(),
             regions: 0,
+            max_regions: REGIONS,
+            require_uncached: false,
             keeps: true,
         }
     }
@@ -192,6 +200,15 @@ impl Stream {
         self.keeps = false;
     }
 
+    /// Before the first pass, trade prefetch for one recyclable weight region.
+    pub(crate) fn serial_read_once(&mut self) {
+        debug_assert!(self.settled.is_none() && self.regions == 0);
+        self.keep_none();
+        self.max_regions = 1;
+        self.require_uncached = true;
+        println!("{}: one weight region ({} bytes)", self.what, self.largest());
+    }
+
     /// Lets go of the units kept back.
     fn let_go(&mut self, weights: &Weights) {
         for ((unit, kept), loaded) in self.units.iter().zip(&mut self.kept).zip(&mut self.loaded) {
@@ -210,7 +227,7 @@ impl Stream {
     /// Starts the thread, the first time a unit is read.
     fn start(&mut self) -> Result<()> {
         if self.loader.is_none() {
-            self.loader = Some(Loader::start(&self.files)?);
+            self.loader = Some(Loader::start(&self.files, self.require_uncached)?);
         }
         Ok(())
     }
@@ -225,7 +242,7 @@ impl Stream {
         if let Some(region) = self.spare.pop() {
             return Ok(Some(region));
         }
-        if self.regions < REGIONS {
+        if self.regions < self.max_regions {
             self.regions += 1;
             return Region::new(self.largest()).map(Some);
         }
@@ -285,7 +302,7 @@ impl Stream {
         self.start()?;
         // The regions units read on the way take turns in, and one more for a region Metal has not
         // let go of yet, besides what the call computes in.
-        let reserved = work + (REGIONS + 1) * self.largest() + HEADROOM;
+        let reserved = work + (self.max_regions + 1) * self.largest() + HEADROOM;
         let mut room = match self.keeps {
             true => free_bytes()?.saturating_sub(reserved),
             false => 0,

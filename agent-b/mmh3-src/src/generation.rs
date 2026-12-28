@@ -620,6 +620,196 @@ pub fn sample(
     }
 }
 
+/// Experimental CLI only. Keep out of the production server's option whitelist.
+#[cfg(feature = "metal")]
+pub(crate) const POSE_OPTIONS: &[&str] = &[
+    "pose-control", "pose-controlnet", "pose-strength", "pose-start", "pose-end",
+    "pose-rgb-budget-mib", "pose-block-budget-mib", "pose-cache-dir",
+];
+
+#[cfg(feature = "metal")]
+struct PoseRequest<'a> {
+    video: &'a Path,
+    checkpoint: &'a Path,
+    schedule: [f32; 3],
+    rgb_budget: usize,
+    block_budget: usize,
+    checkpoint_bytes: u64,
+}
+
+#[cfg(feature = "metal")]
+impl<'a> PoseRequest<'a> {
+    fn parse(options: &HashMap<&str, &'a str>) -> Result<Option<Self>, Box<dyn Error>> {
+        if !POSE_OPTIONS.iter().any(|name| options.contains_key(name)) {
+            return Ok(None);
+        }
+        let required = |name| options.get(name).copied().ok_or_else(|| format!("--{name} is required for experimental Pose"));
+        let video = Path::new(required("pose-control")?);
+        let checkpoint = Path::new(required("pose-controlnet")?);
+        if options.get("attention").copied() != Some("dense")
+            || ["worker", "local-worker", "devices", "dwd", "draft-steps"].into_iter().any(|name| options.contains_key(name))
+        {
+            return Err("experimental Metal Pose requires explicit --attention dense, no workers, DWD or draft steps".into());
+        }
+        let time = [option_float(options, "pose-strength", 1.0)?, option_float(options, "pose-start", 0.0)?, option_float(options, "pose-end", 1.0)?];
+        let [strength, start, end] = time;
+        if !strength.is_finite() || strength <= 0. || !(0.0..=1.0).contains(&start)
+            || !(start..=1.0).contains(&end) {
+            return Err("Pose requires a positive finite strength and 0 <= start <= end <= 1".into());
+        }
+        let budget = |name, max| -> Result<usize, Box<dyn Error>> {
+            let mib = required(name)?.parse::<usize>()?;
+            if mib == 0 || mib > max { return Err(format!("--{name} must be in [1, {max}] MiB").into()); }
+            Ok(mib * (1 << 20))
+        };
+        let rgb_budget = budget("pose-rgb-budget-mib", 1664)?;
+        let block_budget = budget("pose-block-budget-mib", 1536)?;
+        let file = std::fs::metadata(checkpoint)?;
+        if !file.is_file() || file.len() == 0 || !std::fs::metadata(video)?.is_file() {
+            return Err("Pose needs existing regular video and ControlNet files".into());
+        }
+        Ok(Some(Self { video, checkpoint, schedule: time, rgb_budget, block_budget, checkpoint_bytes: file.len() }))
+    }
+
+    fn guard(&self, options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
+        crate::metal::pose_resource_guard(options, self.checkpoint_bytes)
+    }
+}
+
+#[cfg(feature = "metal")]
+pub(crate) fn guard_pose_cli(options: &HashMap<&str, &str>) -> Result<(), Box<dyn Error>> {
+    if let Some(pose) = PoseRequest::parse(options)? {
+        pose.guard(options)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "metal")]
+struct PoseFileFingerprint {
+    path: std::path::PathBuf,
+    meta: std::fs::Metadata,
+    hash: String,
+}
+
+#[cfg(feature = "metal")]
+impl PoseFileFingerprint {
+    fn new(path: &Path) -> Result<Self, Box<dyn Error>> {
+        // The cache owns no mutable staged model refs; reject symbolic links and device inputs.
+        let path = std::fs::canonicalize(path)?;
+        let file = std::fs::File::open(&path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() == 0 {
+            return Err("Pose cache source must be a nonempty regular file".into());
+        }
+        let hash = mmh3_input_videotoolbox::sha256_file(&file)?;
+        let out = Self { path, meta, hash };
+        out.check()?;
+        Ok(out)
+    }
+
+    fn check(&self) -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::MetadataExt;
+        let now = std::fs::symlink_metadata(&self.path)?;
+        let identity = |file: &std::fs::Metadata| (
+            file.dev(), file.ino(), file.size(), file.mtime(), file.mtime_nsec(), file.ctime(), file.ctime_nsec(),
+        );
+        if !now.is_file() || identity(&now) != identity(&self.meta) {
+            return Err("Pose cache input changed while it was being fingerprinted or used".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "metal")]
+fn publish_pose_cache(
+    directory: &Path,
+    target: &Path,
+    key: &mmh3_core::controlnet::MetalPoseCacheKey,
+    latent: &Tensor,
+) -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static TEMP: AtomicUsize = AtomicUsize::new(0);
+    let staging = directory.join(format!(".pose-{}-{}", std::process::id(), TEMP.fetch_add(1, Ordering::Relaxed)));
+    std::fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    let temp = staging.join("latent.safetensors");
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        key.write_temporary(&temp, latent)?;
+        match std::fs::hard_link(&temp, target) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Never replace a completed run. Verify the existing entry in case another
+                // allowed producer published the same immutable source first.
+                key.read(&SafeTensors::open(target)?)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        Ok(())
+    })();
+    let cleanup = std::fs::remove_dir_all(&staging);
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[cfg(feature = "metal")]
+fn encode_pose(
+    request: &PoseRequest<'_>, options: &HashMap<&str, &str>, shape: GenerationShape,
+) -> Result<Tensor, Box<dyn Error>> {
+    use mmh3_core::generation::FPS;
+    use mmh3_metal::video_encoder::{DEFAULT_TILE_OVERLAP_MIN, DEFAULT_TILE_SIZE, MetalVideoEncoder, Temporal, encode_control_canvas};
+    request.guard(options)?;
+    let started = std::time::Instant::now();
+    let vae_path = video_vae_path(options)?;
+    let cache = options.get("pose-cache-dir").map(|directory| -> Result<_, Box<dyn Error>> {
+        let directory = Path::new(directory).canonicalize()?;
+        if !directory.is_dir() { return Err("Pose cache parent must be an existing directory".into()); }
+        let pose = PoseFileFingerprint::new(request.video)?;
+        let vae = PoseFileFingerprint::new(Path::new(&vae_path))?;
+        let grid = shape.video_latent_shape().try_into().map_err(|_| "invalid Pose latent grid")?;
+        let key = mmh3_core::controlnet::MetalPoseCacheKey::new(
+            &pose.hash, &vae.hash, [shape.frames, shape.height, shape.width, FPS], grid,
+        )?;
+        let target = directory.join(format!("{}.safetensors", key.cache_key()));
+        Ok((directory, pose, vae, key, target))
+    }).transpose()?;
+    if let Some((_, pose, vae, key, target)) = &cache {
+        match std::fs::symlink_metadata(target) {
+            Ok(meta) => {
+                if !meta.is_file() { return Err("Pose cache entry must be a regular file".into()); }
+                let hit = key.read(&SafeTensors::open(target)?)?;
+                pose.check()?;
+                vae.check()?;
+                println!("experimental Metal Pose: cache_hit=true, elapsed_ms={:.2}, grid={:?}", started.elapsed().as_secs_f64() * 1e3, hit.shape);
+                return Ok(hit);
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+            Err(error) => return Err(error.into()),
+        }
+    }
+    request.guard(options)?;
+    let fingerprint_ms = started.elapsed().as_secs_f64() * 1e3;
+    let (pose_path, model_path) = cache.as_ref().map_or((request.video, Path::new(&vae_path)),
+        |(_, pose, vae, _, _)| (pose.path.as_path(), vae.path.as_path()));
+    let decode_start = std::time::Instant::now();
+    let clip = crate::video::load_control_canvas(pose_path, shape.frames, shape.height, shape.width, FPS, request.rgb_budget)?;
+    let decoded_ms = decode_start.elapsed().as_secs_f64() * 1e3;
+    let encode_start = std::time::Instant::now();
+    let vae_file = SafeTensors::open(model_path)?;
+    let encoder = MetalVideoEncoder::load(&vae_file, Temporal::Clip, DEFAULT_TILE_SIZE, DEFAULT_TILE_OVERLAP_MIN)?;
+    let latent = encode_control_canvas(&encoder, &clip)?;
+    drop(clip);
+    drop(encoder);
+    let encode_ms = encode_start.elapsed().as_secs_f64() * 1e3;
+    if let Some((directory, pose, vae, key, target)) = &cache {
+        pose.check()?;
+        vae.check()?;
+        publish_pose_cache(directory, target, key, &latent)?;
+    }
+    println!("experimental Metal Pose: cache_hit=false, fingerprint_ms={fingerprint_ms:.2}, decode_ms={decoded_ms:.2}, vae_ms={encode_ms:.2}, total_ms={:.2}, grid={:?}", started.elapsed().as_secs_f64() * 1e3, latent.shape);
+    Ok(latent)
+}
+
 /// Encodes the prompt and samples audio and either video latents or final DWD features.
 pub(crate) fn sample_video(
     options: &HashMap<&str, &str>,
@@ -740,9 +930,14 @@ pub(crate) fn sample_video(
                         let path = option_path(options, "text-encoder", TEXT_ENCODER_FILE)?;
                         #[cfg(any(feature = "cuda", feature = "metal"))]
                         let file = SafeTensors::open(Path::new(&path))?;
-                        #[cfg(any(feature = "cuda", feature = "metal"))]
-                        #[allow(unused_mut)]
-                        let mut encoder = TextEncoder::load_fitting(&file)?;
+                        #[cfg(feature = "metal")]
+                        let mut encoder = if matches!(std::env::var("MMH3_METAL_BOUNDED_TE").as_deref(), Ok("1")) {
+                            TextEncoder::load_bounded(&file)?
+                        } else {
+                            TextEncoder::load_fitting(&file)?
+                        };
+                        #[cfg(feature = "cuda")]
+                        let encoder = TextEncoder::load_fitting(&file)?;
                         #[cfg(feature = "metal")]
                         encoder.set_precision(
                             crate::metal::default_linear_precision(),
@@ -829,6 +1024,14 @@ pub(crate) fn sample_video(
     // A run that hands every step to its workers needs the DiT's shape and none of the weights
     // behind it. Opening a checkpoint maps the file, so this costs the header pages and nothing.
     let (config, gated) = dit_shape(options, dit_file)?;
+    #[cfg(feature = "metal")]
+    let pose_request = PoseRequest::parse(options)?;
+    #[cfg(feature = "metal")]
+    if let Some(pose) = &pose_request {
+        pose.guard(options)?;
+        let file = SafeTensors::open(pose.checkpoint)?;
+        mmh3_core::controlnet::PrunedControlNet::probe(&file, &config)?;
+    }
     #[cfg(any(feature = "cuda", feature = "metal"))]
     let hands_out = !prepared_workers.is_empty();
     // The prompt is encoded before the DiT is read, so the text encoder is gone by the time the
@@ -836,6 +1039,10 @@ pub(crate) fn sample_video(
     // encode in between, so that a DiT that does not fit keeps back what they leave free.
     let (context, context_modalities) =
         encode_context().map_err(|error| -> Box<dyn Error> { error.into() })?;
+    #[cfg(feature = "metal")]
+    if options.contains_key("out") {
+        crate::metal::phase_memory("after_text")?;
+    }
     if options.contains_key("context") && !prompt_references.is_empty() {
         return Err("keyframes and references need a prompt, not --context".into());
     }
@@ -862,6 +1069,18 @@ pub(crate) fn sample_video(
     )?;
     #[cfg(not(any(feature = "cuda", feature = "metal")))]
     let soundtrack_latents: Vec<Tensor> = Vec::new();
+    #[cfg(feature = "metal")]
+    let pose_latent = pose_request.as_ref().map(|request| encode_pose(request, options, settings.shape)).transpose()?;
+    #[cfg(feature = "metal")]
+    let pose_control = pose_request.as_ref().zip(pose_latent.as_ref()).map(|(request, latent)| -> Result<_, Box<dyn Error>> {
+        request.guard(options)?;
+        let target = settings.shape.video_latent_shape().try_into().map_err(|_| "invalid video latent shape")?;
+        Ok(mmh3_metal::controlnet::PreparedControl::load(
+            SafeTensors::open(request.checkpoint)?, &config, latent, target, request.schedule, request.block_budget,
+        )?)
+    }).transpose()?;
+    #[cfg(feature = "metal")]
+    drop(pose_latent);
     #[cfg(any(feature = "cuda", feature = "metal"))]
     let mut dit_key: Option<crate::resident::DitKey> = None;
     #[cfg(any(feature = "cuda", feature = "metal"))]
@@ -1071,6 +1290,10 @@ pub(crate) fn sample_video(
                                     prepared.forward_dwd(&inputs, step_sparse.as_ref())?;
                                 video_features = Some(features);
                                 outputs
+                            } else if let Some(control) = &pose_control {
+                                let pose = pose_request.as_ref().ok_or("missing Pose request")?;
+                                pose.guard(options)?;
+                                prepared.forward_controlled(&inputs, control)?
                             } else {
                                 prepared.forward(&inputs, &[], step_sparse.as_ref())?
                             }
@@ -1929,4 +2152,36 @@ fn attention_precision(options: &HashMap<&str, &str>) -> u8 {
 #[cfg(not(feature = "cuda"))]
 fn attention_precision(_options: &HashMap<&str, &str>) -> u8 {
     0
+}
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+fn pose_cache_hash_tracks_bytes_and_refuses_modified_input() {
+    let staging = tempfile::tempdir().unwrap();
+    let source = staging.path().join("pose");
+    std::fs::write(&source, b"abc").unwrap();
+    let a = PoseFileFingerprint::new(&source).unwrap();
+    assert_eq!(a.hash, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    a.check().unwrap();
+    std::fs::write(&source, b"abd").unwrap();
+    assert!(a.check().is_err());
+    let b = PoseFileFingerprint::new(&source).unwrap();
+    assert_ne!(a.hash, b.hash);
+}
+
+#[cfg(all(test, feature = "metal"))]
+#[test]
+fn pose_cache_publication_is_non_overwriting() {
+    let staging = tempfile::tempdir().unwrap();
+    let target = staging.path().join("pose.safetensors");
+    let dims = [1, 2, 2, 2];
+    let key = mmh3_core::controlnet::MetalPoseCacheKey::new(
+        &"a".repeat(64), &"b".repeat(64), [5, 32, 32, 24], dims,
+    ).unwrap();
+    let first = Tensor::new(dims.to_vec(), vec![1.; 8]);
+    let second = Tensor::new(dims.to_vec(), vec![2.; 8]);
+    publish_pose_cache(staging.path(), &target, &key, &first).unwrap();
+    publish_pose_cache(staging.path(), &target, &key, &second).unwrap();
+    assert_eq!(key.read(&SafeTensors::open(&target).unwrap()).unwrap(), first);
+    assert_eq!(std::fs::read_dir(staging.path()).unwrap().count(), 1);
 }

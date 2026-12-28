@@ -5,6 +5,6 @@ fn main() {
     }
 
     mmh3_swift_build::Build::new("MMH3VideoToolboxDecoder", "native/runtime.swift")
-        .frameworks(["Foundation", "VideoToolbox", "CoreMedia", "CoreVideo"])
+        .frameworks(["Foundation", "VideoToolbox", "CoreMedia", "CoreVideo", "CryptoKit"])
         .compile("mmh3_videotoolbox_decoder");
 }
