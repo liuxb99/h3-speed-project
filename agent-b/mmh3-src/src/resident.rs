@@ -253,6 +253,47 @@ impl Models {
         Ok(&self.video_decoder.kept.as_ref().expect("just loaded").1)
     }
 
+    /// Experimental exact already-kept video pair. No lazy load, eviction,
+    /// precision mutation or fallback. The owning managed session must hold
+    /// the exclusive device/resource lease for the whole loan; not wired
+    /// into the legacy server/one-shot command.
+    #[cfg(feature = "metal")]
+    pub(crate) fn take_verified_video_still_pair(
+        &mut self,binding:crate::video_still::ResidentVideoBinding,
+    )->Result<crate::video_still::ResidentVideoPair,Box<dyn Error>> {
+        if self.lent!=0 {return Err("resident DiT has an outstanding loan".into());}
+        let (dk,dit)=self.dit.kept.as_ref().ok_or("resident video DiT not kept")?;
+        let (vk,decoder)=self.video_decoder.kept.as_ref().ok_or("resident video VAE not kept")?;
+        if dk!=&binding.dit_key || vk!=&binding.decoder_key {
+            return Err("resident video checkpoint or adapter/tile key mismatch".into());
+        }
+        binding.verify(dit,decoder)?;
+        let (_,dit)=self.dit.kept.take().expect("verified under exclusive table");
+        let (_,decoder)=self.video_decoder.kept.take().expect("verified under exclusive table");
+        self.lent+=1;
+        Ok(crate::video_still::ResidentVideoPair::from_verified_cache(dit,decoder,binding))
+    }
+
+    /// Restore exact original owners after terminal task fences. Occupied
+    /// slots, outstanding errors or missing exclusive loan leave the pair
+    /// with the caller; never discard or replace another cached owner.
+    #[cfg(feature = "metal")]
+    pub(crate) fn return_verified_video_still_pair(
+        &mut self,pair:crate::video_still::ResidentVideoPair,
+    )->Result<(),crate::video_still::ResidentVideoPair> {
+        if self.lent!=1 || self.dit.kept.is_some() || self.video_decoder.kept.is_some() ||
+            pair.is_pending() {return Err(pair);}
+        let (binding,dit,decoder)=pair.into_resident()?;
+        let used=self.touch();
+        self.dit.kept=Some((binding.dit_key,dit));
+        self.dit.used=used;
+        self.video_decoder.kept=Some((binding.decoder_key,decoder));
+        self.video_decoder.used=used;
+        self.lent-=1;
+        RETURNED[self.device].notify_all();
+        Ok(())
+    }
+
     /// The picture VAE of `path` for the tile geometry `key` names.
     pub fn picture_decoder(
         &mut self,
