@@ -523,6 +523,19 @@ impl MetalVideoDecoder {
         })
     }
 
+    /// Actual existing decoder source; never reopen for identity inspection.
+    pub fn resident_source(&self)->(&std::path::Path,usize,&str) {
+        (self.file.path(),self.file.file_size(),&self.prefix)
+    }
+    pub fn resident_precision(&self)->(LinearPrecision,AttentionPrecision) {
+        self.precision
+    }
+    pub fn resident_geometry(&self)->(usize,usize) {(self.tile_size,self.overlap)}
+    pub fn shares_resident_context(&self,other:&Device)->bool {
+        self.device.same_context(other) &&
+            self.weights.get().is_some_and(|w|w.device.same_context(other))
+    }
+
     /// Read-only preflight: refuse lazy assembly decoder and picture VAE.
     pub fn video_still_resident_ready(&self) -> bool {
         !self.is_picture() && self.channels==24 && self.weights.get().is_some()
@@ -535,6 +548,7 @@ impl MetalVideoDecoder {
             self.channels!=24 || latent.shape.len()!=4 || latent.shape[0]!=24 ||
             latent.shape[1]!=1 || latent.shape[2]==0 || latent.shape[3]==0 ||
             latent.shape[2]>64 || latent.shape[3]>64 ||
+            latent.data.len()!=24*latent.shape[2]*latent.shape[3] ||
             latent.shape[2]%2!=0 || latent.shape[3]%2!=0 ||
             !latent.data.iter().all(|v|v.is_finite()) {
             return Err(Error::new("video still requires an already resident video VAE and exact bounded T1 latent".into()));
