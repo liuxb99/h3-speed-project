@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CryptoKit
 import Metal
 import MetalPerformanceShaders
 
@@ -873,4 +874,23 @@ func metalFootprintPeak() -> UInt64 {
     }
     guard status == KERN_SUCCESS, count >= fullCount, vm.ledger_phys_footprint_peak > 0 else { return UInt64.max }
     return UInt64(vm.ledger_phys_footprint_peak)
+}
+
+// Managed-session byte pin. No Metal context/device creation. Hashes the
+// caller's existing read-only mapping in bounded updates, without a full
+// host copy or external command.
+@_cdecl("mmh3_metal_sha256_bytes")
+public func mmh3_metal_sha256_bytes(_ source: UnsafeRawPointer?, _ length: Int, _ output: UnsafeMutablePointer<UInt8>?) -> Int32 {
+    guard length >= 0, let output = output, length == 0 || source != nil else { return 0 }
+    var digest = SHA256()
+    if let source = source {
+        var offset = 0
+        while offset < length {
+            let count = min(1 << 20, length - offset)
+            digest.update(bufferPointer: UnsafeRawBufferPointer(start: source.advanced(by: offset), count: count))
+            offset += count
+        }
+    }
+    for (index, value) in digest.finalize().enumerated() { output[index] = value }
+    return 1
 }
