@@ -215,6 +215,16 @@ impl PreparedText<'_> {
         Ok(output)
     }
 
+    /// Explicit one-frame, no-audio pass through the same already-loaded
+    /// video checkpoint. No streaming, adapter changes, sharded/sparse
+    /// dispatch, condition rows or alternate image checkpoint.
+    pub fn forward_video_still(&self, inputs: &DitInputs) -> Result<DitOutput> {
+        self.check_context(inputs)?;
+        let (output, _) = self.model.forward_inner_mode(
+            inputs, &[], None, &self.text, None, false, None, true)?;
+        Ok(output)
+    }
+
     /// Experimental dense native ControlNet path. No sparse/sharded/ref-cache equivalence is
     /// assumed. The projected clip can be reused across steps, but block states never are.
     pub fn forward_controlled(
@@ -1076,11 +1086,39 @@ impl MetalDit {
         capture: &[usize],
         sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
         text: &Array,
-        mut shard: Option<&mut ShardContext>,
+        shard: Option<&mut ShardContext>,
         dwd: bool,
         control: Option<&crate::controlnet::PreparedControl>,
     ) -> Result<(DitOutput, Option<DwdFeatures>)> {
+        self.forward_inner_mode(inputs,capture,sparse,text,shard,dwd,control,false)
+    }
+
+    fn forward_inner_mode(
+        &self,
+        inputs: &DitInputs,
+        capture: &[usize],
+        sparse: Option<&mmh3_core::dit::sparse::SparseAttention>,
+        text: &Array,
+        mut shard: Option<&mut ShardContext>,
+        dwd: bool,
+        control: Option<&crate::controlnet::PreparedControl>,
+        video_still: bool,
+    ) -> Result<(DitOutput, Option<DwdFeatures>)> {
         let c = &self.config;
+        if video_still && (!c.has_audio() || self.stream.is_some() ||
+            c.audio_channels!=32 || c.video_channels!=24 || c.layers!=50 ||
+            !c.step_sigmas.is_empty() || !c.audio_step_sigmas.is_empty() ||
+            !capture.is_empty() || sparse.is_some() || shard.is_some() ||
+            dwd || control.is_some() || !inputs.keyframes.is_empty() ||
+            !inputs.references.is_empty() || !inputs.context_modalities.is_empty() ||
+            inputs.video.shape.len()!=4 || inputs.video.shape[1]!=1 ||
+            inputs.video.shape[2]>64 || inputs.video.shape[3]>64 ||
+            inputs.audio.shape.as_slice()!=[32,2,0] || !inputs.audio.data.is_empty() ||
+            !inputs.shift_video.is_finite() || inputs.shift_video<=0.0 ||
+            !inputs.video.data.iter().all(|v|v.is_finite()) ||
+            !inputs.context.data.iter().all(|v|v.is_finite())) {
+            return Err(Error::new("video still requires resident full video DiT, exact T1/audio0 and prompt-only local dense input".into()));
+        }
         let profiling = profile::enabled();
         let gpu0 = if profiling {
             self.device().stats().gpu_busy_ns
@@ -1100,7 +1138,7 @@ impl MetalDit {
             || inputs.audio.shape[0] != c.audio_channels
             || inputs.audio.shape[1] != 2
             // A DiT without audio layers takes no audio frames, and one with them some.
-            || (inputs.audio.shape[2] == 0) == c.has_audio()
+            || (!video_still && (inputs.audio.shape[2] == 0) == c.has_audio())
             || !inputs.sigma.is_finite()
             || !(0.0..=1.0).contains(&inputs.sigma)
         {
@@ -1238,12 +1276,13 @@ impl MetalDit {
             }
             None => 0..layout.len(),
         };
-        let timesteps = StepTimesteps::for_layout(
-            &layout,
-            inputs.sigma,
-            inputs.shift_video,
-            inputs.shift_audio,
-        );
+        let timesteps = if video_still {
+            StepTimesteps::video_still(inputs.sigma)
+        } else {
+            StepTimesteps::for_layout(
+                &layout, inputs.sigma, inputs.shift_video, inputs.shift_audio,
+            )
+        };
         let rows = RowMap::new(d, &layout.modulation_rows(&timesteps)[carried.clone()])?;
         let mut parts = Vec::new();
 
@@ -1560,7 +1599,7 @@ impl MetalDit {
             }
         }
         let mut audio = Vec::new();
-        for (layer, weight) in self.audio_outputs(inputs.sigma) {
+        if !video_still { for (layer, weight) in self.audio_outputs(inputs.sigma) {
             let projected = project(SegmentKind::Audio, &layer)?;
             match audio.is_empty() {
                 true if weight == 1.0 => audio = projected,
@@ -1572,6 +1611,7 @@ impl MetalDit {
                 }
             }
         }
+        }
         // The rows of one rank cannot be unpatchified on their own, so a share answers with the
         // parts as the projections left them and a leader puts them together.
         //
@@ -1579,7 +1619,9 @@ impl MetalDit {
         // negated projection, but `assemble_velocity` negates what the parts carry once it has
         // gathered them. Negating here as well would send this rank's rows the wrong way, and a
         // rank driven away from the data looks like a rank that never moved.
-        let audio = if shard.is_some() {
+        let audio = if video_still {
+            Vec::new()
+        } else if shard.is_some() {
             audio
         } else {
             unpack_audio(&audio, &inputs.audio.shape)
@@ -1587,6 +1629,9 @@ impl MetalDit {
                 .map(|v| -v)
                 .collect()
         };
+        if video_still && (video.len()!=inputs.video.data.len() || !audio.is_empty() || !video.iter().all(|v|v.is_finite())) {
+            return Err(Error::new("invalid video-still velocity".into()));
+        }
         Ok((
             DitOutput {
                 text_states: Vec::new(),
