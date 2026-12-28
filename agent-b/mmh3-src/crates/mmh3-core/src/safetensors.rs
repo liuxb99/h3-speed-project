@@ -212,6 +212,10 @@ impl SafeTensors {
             .map(|&position| &self.tensors[position])
     }
 
+    /// Exact raw held read-only mapping, for a caller-authorized native
+    /// session's single checkpoint identity verification. No materialization.
+    pub fn raw_bytes(&self)->&[u8] { self.file.as_bytes() }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
