@@ -523,6 +523,11 @@ impl MetalVideoDecoder {
         })
     }
 
+    /// Read-only preflight: refuse lazy assembly decoder and picture VAE.
+    pub fn video_still_resident_ready(&self) -> bool {
+        !self.is_picture() && self.channels==24 && self.weights.get().is_some()
+    }
+
     /// Explicit task-local T1 decode from the already loaded video decoder.
     /// No picture VAE, no lazy weight load, no replacement of the cached decoder.
     pub fn decode_resident_video_still(&self, latent: &Tensor) -> Result<Tensor> {
