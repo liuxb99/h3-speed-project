@@ -6,6 +6,7 @@ import (
     "io"
     "net"
     "net/http"
+    "reflect"
     "time"
 )
 
@@ -48,8 +49,14 @@ func fetchLocalStatus(ctx context.Context, credential []byte) (Status,error) {
 
 // Internal seam allows an in-memory fake RoundTripper for model-free tests.
 // No runtime caller selects transport, URL, method, proxy, or credentials.
+func nilInterface(value interface{}) bool {
+    if value==nil{return true}
+    v:=reflect.ValueOf(value)
+    switch v.Kind(){case reflect.Ptr,reflect.Func,reflect.Map,reflect.Slice,reflect.Chan,reflect.Interface:return v.IsNil()}
+    return false
+}
 func fetchStatusOnce(ctx context.Context, credential []byte, transport http.RoundTripper)(Status,error) {
-    if ctx==nil||transport==nil||!validScopedCredential(credential){
+    if nilInterface(ctx)||nilInterface(transport)||!validScopedCredential(credential)||ctx.Err()!=nil{
         return Status{},errors.New("status authority unavailable")
     }
     ctx,cancel:=context.WithTimeout(ctx,statusTimeout)
