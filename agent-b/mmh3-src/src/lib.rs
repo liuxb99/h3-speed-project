@@ -21,4 +21,6 @@ pub mod resident;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod video;
+#[cfg(feature = "metal")]
+pub mod video_still;
 pub mod worker;
