@@ -44,6 +44,13 @@ impl StepTimesteps {
         Self::build(sigma_video, shift_video, shift_audio, false)
     }
 
+    /// A prompt-only T1 video still has no audio or condition rows. The empty
+    /// audio segment aliases index 0 for layout bookkeeping only: it never
+    /// contributes a modulation row or an independent audio timestep.
+    pub fn video_still(sigma_video: f32) -> Self {
+        Self { values: vec![1.0 - sigma_video.max(1e-6)], video: 0, audio: 0, conditions: None }
+    }
+
     /// `new` with the timesteps of conditions, which never go below `VIDEO_CONDITION_TIMESTEP`
     /// and `AUDIO_CONDITION_TIMESTEP`.
     pub fn with_conditions(sigma_video: f32, shift_video: f32, shift_audio: f32) -> Self {
@@ -167,5 +174,21 @@ mod tests {
         // Late in sampling the video rows of the target are as clean as the conditions.
         let late = StepTimesteps::with_conditions(0.0005, 12.0, 3.0);
         assert_eq!(late.conditions.unwrap().0, late.video);
+    }
+}
+
+#[cfg(test)]
+mod same_video_still_tests {
+    use super::*;
+    #[test]
+    fn still_has_only_video_time_and_no_audio_rows() {
+        let layout=PackedLayout::text_to_video(33,1,32,32,0);
+        let time=StepTimesteps::video_still(0.5);
+        assert_eq!(time.values,vec![0.5]);
+        assert_eq!(layout.segment(SegmentKind::Audio).len(),0);
+        let rows=layout.modulation_rows(&time);
+        assert_eq!(rows.len(),33+256);
+        assert!(rows.iter().all(|&r| r != Modality::Audio as usize));
+        assert!(StepTimesteps::new(0.5,7.0,1.0).values.len()>1);
     }
 }
