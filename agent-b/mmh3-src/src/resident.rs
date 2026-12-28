@@ -253,6 +253,22 @@ impl Models {
         Ok(&self.video_decoder.kept.as_ref().expect("just loaded").1)
     }
 
+    /// Explicit managed single-process startup. Seeds the *existing* resident
+    /// table with the just-loaded, verified local video objects; no worker,
+    /// global service, alternate checkpoint or eviction. Caller owns the
+    /// actual process-scoped resource lease.
+    #[cfg(feature="metal")]
+    pub(crate) fn new_managed_video_sequence_owner(
+        dit:Dit,decoder:VideoDecoder,binding:&crate::video_still::ResidentVideoBinding,
+    )->Result<Self,Box<dyn Error>> {
+        binding.verify(&dit,&decoder)?;
+        let mut models=Self::new(0);
+        models.keep_dit(binding.dit_key.clone(),dit);
+        models.video_decoder.kept=Some((binding.decoder_key,decoder));
+        models.video_decoder.used=models.touch();
+        Ok(models)
+    }
+
     /// Experimental exact already-kept video pair. No lazy load, eviction,
     /// precision mutation or fallback. The owning managed session must hold
     /// the exclusive device/resource lease for the whole loan; not wired
