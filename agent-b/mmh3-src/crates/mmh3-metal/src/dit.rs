@@ -201,6 +201,17 @@ pub struct PreparedText<'a> {
     text: Array,
 }
 
+/// Native borrow token: constructed only after validating the actual loaded
+/// video DiT and decoder provenance, queue identity and precision.
+pub struct VideoStillBinding<'a> {
+    model:&'a MetalDit,
+    decoder:&'a crate::vae::MetalVideoDecoder,
+}
+impl VideoStillBinding<'_> {
+    pub fn decode(&self,latent:&Tensor)->Result<Tensor> {
+        self.decoder.decode_resident_video_still(latent)
+    }
+}
 impl PreparedText<'_> {
     /// Sampling path: block captures are optional; text states are not read back.
     pub fn forward(
@@ -219,7 +230,10 @@ impl PreparedText<'_> {
     /// Explicit one-frame, no-audio pass through the same already-loaded
     /// video checkpoint. No streaming, adapter changes, sharded/sparse
     /// dispatch, condition rows or alternate image checkpoint.
-    pub fn forward_video_still(&self, inputs: &DitInputs) -> Result<DitOutput> {
+    pub fn forward_video_still(&self, inputs: &DitInputs, binding:&VideoStillBinding<'_>) -> Result<DitOutput> {
+        if !std::ptr::eq(self.model,binding.model) {
+            return Err(Error::new("video still binding does not own this DiT".into()));
+        }
         self.check_context(inputs)?;
         let (output, _) = self.model.forward_inner_mode(
             inputs, &[], None, &self.text, None, false, None, true)?;
@@ -280,6 +294,25 @@ impl MetalDit {
     }
     pub fn resident_precision(&self)->(crate::LinearPrecision,crate::AttentionPrecision) {
         (self.weights.linear_precision,self.weights.attention_precision)
+    }
+
+    /// Match actual resident provenance retained by loader/decoder. The
+    /// higher-level existing cache additionally verifies its checkpoint and
+    /// adapter keys. No new file IO, new device or precision mutation.
+    pub fn bind_video_still<'a>(&'a self,decoder:&'a crate::vae::MetalVideoDecoder,
+        dit_source:(&std::path::Path,usize,&str),
+        decoder_source:(&std::path::Path,usize,&str),
+        dit_precision:(crate::LinearPrecision,crate::AttentionPrecision),
+        decoder_precision:(crate::LinearPrecision,crate::AttentionPrecision),
+        tile:(usize,usize),
+    )->Result<VideoStillBinding<'a>> {
+        if !self.video_still_resident_ready() || !decoder.video_still_resident_ready() ||
+            self.resident_source()!=dit_source || decoder.resident_source()!=decoder_source ||
+            self.resident_precision()!=dit_precision || decoder.resident_precision()!=decoder_precision ||
+            decoder.resident_geometry()!=tile || !decoder.shares_resident_context(self.device()) {
+            return Err(Error::new("resident video still checkpoint, geometry, queue or precision mismatch".into()));
+        }
+        Ok(VideoStillBinding{model:self,decoder})
     }
 
     /// Read-only task preflight; prevents preparing text on a streaming
