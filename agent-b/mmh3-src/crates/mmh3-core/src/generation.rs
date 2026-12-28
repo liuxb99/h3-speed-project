@@ -53,6 +53,19 @@ impl GenerationShape {
         })
     }
 
+    /// Explicit experimental single still using the existing video checkpoint
+    /// and video VAE. Legacy new(..., 1) continues to snap to five frames.
+    /// This is geometry only, not a device/resource admission.
+    pub fn new_video_still(width: usize, height: usize) -> Result<Self, String> {
+        if width == 0 || height == 0 || width > 1024 || height > 1024
+            || !width.is_multiple_of(CANVAS_MULTIPLE)
+            || !height.is_multiple_of(CANVAS_MULTIPLE)
+        {
+            return Err("video still requires bounded positive multiples of 32, at most 1024 on each axis".into());
+        }
+        Ok(Self { width, height, frames: 1, latent_frames: 1, audio_frames: 0 })
+    }
+
     /// `[channels, frames, height, width]` of the video latent.
     pub fn video_latent_shape(&self) -> Vec<usize> {
         vec![
@@ -72,6 +85,25 @@ impl GenerationShape {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_video_still_geometry_never_changes_legacy_snap() {
+        use crate::dit::layout::{PackedLayout, SegmentKind};
+        for (w,h) in [(512,512),(768,768),(1024,1024),(512,288)] {
+            let p=GenerationShape::new_video_still(w,h).unwrap();
+            assert_eq!((p.frames,p.latent_frames,p.audio_frames),(1,1,0));
+            assert_eq!(p.video_latent_shape(),vec![24,1,h/16,w/16]);
+            assert_eq!(p.audio_latent_shape(),vec![32,2,0]);
+            let layout=PackedLayout::text_to_video(33,1,h/16,w/16,0);
+            assert_eq!(layout.segment(SegmentKind::Audio).len(),0);
+            assert_eq!(layout.segment(SegmentKind::Video).len(),w*h/1024);
+            assert_eq!(layout.len(),33+w*h/1024);
+            assert_eq!(GenerationShape::new(w,h,1).unwrap().frames,5);
+        }
+        for (w,h) in [(0,512),(511,512),(512,513),(1056,512),(usize::MAX,32)] {
+            assert!(GenerationShape::new_video_still(w,h).is_err());
+        }
+    }
 
     #[test]
     fn snaps_to_the_reference_grid() {
