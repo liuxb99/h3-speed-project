@@ -83,12 +83,12 @@ pub fn generate(args: &[String], usage: &'static str) -> Result<()> {
             // No device is acquired before the existing generate guard. If generation
             // never creates a device, or crashes before finalization, no false release.
             let manifest=match sequence {
-                Some((path,sha))=>Some(mmh3::managed_video_session::read_manifest(Path::new(path),sha)?),
+                Some((path,sha))=>Some((mmh3::managed_video_session::read_manifest(Path::new(path),sha)?,sha)),
                 None=>None,
             };
             let run = Run::start(PathBuf::from(dir), intent)?;
             let actual = match manifest {
-                Some(s)=>mmh3::managed_video_session::run(&s,&std::env::current_dir()?),
+                Some((s,sha))=>mmh3::managed_video_session::run(&s,&std::env::current_dir()?,sha),
                 None=>mmh3::generate::run(args, usage),
             };
             // Never allocate a fresh context merely to certify release.
