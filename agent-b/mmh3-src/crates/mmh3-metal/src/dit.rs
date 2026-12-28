@@ -272,6 +272,15 @@ pub struct DitOutput {
 }
 
 impl MetalDit {
+    /// Read-only task preflight; prevents preparing text on a streaming
+    /// video model. This is not memory admission or a new checkpoint load.
+    pub fn video_still_resident_ready(&self) -> bool {
+        let c=&self.config;
+        c.has_audio() && self.stream.is_none() && c.audio_channels==32 &&
+            c.video_channels==24 && c.layers==50 && c.step_sigmas.is_empty() &&
+            c.audio_step_sigmas.is_empty()
+    }
+
     /// R15b: page-touch the DiT weights so they stay hot between server jobs.
     pub fn warm_touch(&self) -> Result<usize> {
         self.weights.warm_touch()
