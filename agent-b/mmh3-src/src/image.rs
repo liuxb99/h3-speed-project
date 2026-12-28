@@ -1202,7 +1202,7 @@ pub fn run(_arguments: &[String]) -> Result<(), Box<dyn Error>> {
 /// resized with Lanczos when the canvas differs. The values are truncated to 8 bits, as the
 /// reference pipeline quantizes them, before any resize.
 #[cfg(any(feature = "cuda", feature = "metal"))]
-fn write_png(
+pub(crate) fn write_png(
     pixels: &Tensor,
     width: usize,
     height: usize,
