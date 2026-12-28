@@ -77,7 +77,8 @@ fn seal_output(staged:&Path,dest:&Path)->Result<(u64,String)>{
 /// Runs one explicit sequence inside the existing native managed executable.
 /// The Director parent owns approval and the durable lease. No standalone
 /// command entry here; the managed receipt wrapper is the only activation.
-pub fn run(s:&VideoSession,root:&Path)->Result<()>{
+pub fn run(s:&VideoSession,root:&Path,manifest_sha:&str)->Result<()>{
+    if !video_session::sha256_text(manifest_sha){return Err("manifest SHA receipt required".into());}
     let meta=fs::symlink_metadata(root)?;
     if !root.is_absolute()||!meta.is_dir()||meta.mode()&0o077!=0 {
         return Err("existing private session directory required".into());
@@ -171,8 +172,9 @@ pub fn run(s:&VideoSession,root:&Path)->Result<()>{
             let (bytes,sha)=seal_output(&output,&root.join(&j.output))?;
             let fps=if j.frames==1{0}else{FPS};
             let rate=if j.frames==1{0}else{SAMPLE_RATE};
-            let receipt=format!("{{\"schema\":\"mmh3.managed-video-still-job/v1\",\"id\":{},\"artifact\":{},\"sha256\":{},\"bytes\":{},\"width\":{},\"height\":{},\"frames\":{},\"fps\":{},\"sample_rate\":{},\"seed\":{},\"same_resident_pair\":true}}\n",
-                quote(&j.id),quote(&j.output),quote(&sha),bytes,s.width,s.height,j.frames,fps,rate,s.seed);
+            let receipt=format!("{{\"schema\":\"mmh3.managed-video-still-job/v1\",\"id\":{},\"artifact\":{},\"sha256\":{},\"bytes\":{},\"width\":{},\"height\":{},\"frames\":{},\"fps\":{},\"sample_rate\":{},\"seed\":{},\"manifest_sha256\":{},\"dit_sha256\":{},\"video_vae_sha256\":{},\"text_encoder_sha256\":{},\"audio_vae_sha256\":{},\"same_resident_pair\":true}}\n",
+                quote(&j.id),quote(&j.output),quote(&sha),bytes,s.width,s.height,j.frames,fps,rate,s.seed,quote(manifest_sha),quote(&s.dit.sha256),
+                quote(&s.video_vae.sha256),quote(&s.text_encoder.sha256),quote(&s.audio_vae.sha256));
             publish_receipt(&root.join(format!("{}.receipt.json",j.id)),&receipt)?;
         }
         Ok(())
@@ -184,10 +186,14 @@ pub fn run(s:&VideoSession,root:&Path)->Result<()>{
         .and_then(|d|d.synchronize().map_err(|_|"audio decoder fence failed"));
     if let Err(e)=audio_fence {
         std::mem::forget(audio_decoder);
+        std::mem::forget(pair); // whole borrowed pair remains quarantined on uncertain device fence
         return Err(e.into());
     }
     drop(audio_decoder);
-    pair.fence()?;
+    if let Err(e)=pair.fence(){
+        std::mem::forget(pair); // no dependent owner drop on uncertain terminal fence
+        return Err(e);
+    }
     if let Err(held)=owner.return_verified_video_still_pair(pair){
         // Preserve a refused holder until process exit; no cached-owner
         // replacement or success terminal evidence is inferred.
