@@ -537,13 +537,24 @@ impl MetalVideoDecoder {
         let output=self.decode(latent,false);
         // Even a decode failure must fence before the serialized owner can
         // accept another task. This is not a bounded-time GPU cancellation.
-        self.device.synchronize()?;
+        self.synchronize_resident_video_owner()?;
         let pixels=output?.pixels;
         if pixels.shape.as_slice()!=[3,1,latent.shape[2]*16,latent.shape[3]*16] ||
            !pixels.data.iter().all(|v|v.is_finite()) {
             return Err(Error::new("video still decoder returned invalid pixels".into()));
         }
         Ok(pixels)
+    }
+
+    /// Fence both the decoder canvas queue and the original weight owner.
+    /// A failed fence is not release evidence; no lazy load on this path.
+    pub fn synchronize_resident_video_owner(&self) -> Result<()> {
+        let w=self.weights.get().ok_or_else(|| Error::new("resident video VAE unavailable".into()))?;
+        let canvas=self.device.synchronize();
+        let weights=w.device.synchronize();
+        canvas?;
+        weights?;
+        Ok(())
     }
 
     /// The whole video as YUV 4:2:0, which is what a machine with no device of its own asks for.
