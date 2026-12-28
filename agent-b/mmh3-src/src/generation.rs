@@ -431,9 +431,16 @@ impl Settings {
                 Schedule::pi_h3(steps, shift_video, shift_audio)
                     .ok_or("--schedule pih3 needs --steps 2 or 4")?
             }
+            "anyflow2" => {
+                let steps = option_number(options, "steps", 4)?;
+                if steps != 4 {
+                    return Err("--schedule anyflow2 always runs 4 steps, leave out --steps".into());
+                }
+                Schedule::anyflow2(shift_video, shift_audio)
+            }
             other => {
                 return Err(
-                    format!("--schedule must be uniform, taomate or pih3, not {other}").into(),
+                    format!("--schedule must be uniform, taomate, pih3 or anyflow2, not {other}").into(),
                 );
             }
         };

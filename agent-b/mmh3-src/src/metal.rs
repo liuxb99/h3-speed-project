@@ -1,8 +1,9 @@
 //! Application-level selection and validation of the Metal backend.
 use crate::{
-    cli::option_float,
+    cli::{option_float, option_number},
     models::{model_file, option_path},
 };
+use mmh3_core::dit::sampler::Schedule;
 use mmh3_core::dit::veda::{VEDA_PREDICTOR_FILE, VedaPredictor};
 use mmh3_core::safetensors::SafeTensors;
 use mmh3_metal::{AttentionPrecision, LinearPrecision, dit::MetalDit};
@@ -120,6 +121,33 @@ pub fn load_dit(
     let attention = attention_precision(options)?;
     dit.set_attention_precision(attention)?;
     println!("Metal DiT INT8-weight products: {precision:?}, attention: {attention:?}");
+    // AnyFlow2's head bank is materialized per step at the sigmas it was distilled on, so inject
+    // the grid before the patch's bank splits, which `add_lora` does on the config's sigmas.
+    if options.get("schedule").copied() == Some("anyflow2") {
+        let steps = option_number(options, "steps", 4)?;
+        if steps != 4 {
+            return Err(format!(
+                "--schedule anyflow2 runs 4 steps, not {steps}. Drop --steps or leave it at 4"
+            )
+            .into());
+        }
+        let shift_video = option_float(options, "shift-video", 12.0)?;
+        let shift_audio = option_float(options, "shift-audio", 3.0)?;
+        if shift_video != 12.0 || shift_audio != 3.0 {
+            return Err(format!(
+                "anyflow2's head bank is materialized at shift 12/3, not {shift_video}/{shift_audio}"
+            )
+            .into());
+        }
+        let schedule = Schedule::anyflow2(shift_video, shift_audio);
+        let video_sigmas = schedule.video[..steps].to_vec();
+        let audio_sigmas = schedule.audio[..steps].to_vec();
+        dit.set_head_sigmas(video_sigmas.clone(), audio_sigmas.clone())?;
+        println!(
+            "anyflow2: {} video heads at {:?}, {} audio heads at {:?}",
+            steps, video_sigmas, steps, audio_sigmas
+        );
+    }
     // NOTE: a patch is a LoRA file whose other tensors replace or add checkpoint tensors, and it
     // applies as adapters at full strength.
     if let Some(patch) = model_file(options, "patch", &["patches", "loras"])? {

@@ -1,0 +1,61 @@
+=== anyflow2 START 2026-12-28 21:48:04 ===
+=== anyflow2 END rc=0 2026-12-28 21:51:44 ===
+      220.03 real         8.25 user        79.75 sys
+         24483250176  maximum resident set size
+        370694817865  cycles elapsed
+-rw-------  1 cyliu99  staff    11M Dec 28 21:51 /Users/cyliu99/AI/h3-speed-project-20261210/lowmem_bench_20261228/anyflow2_124f.mp4
+codec_name=h264
+width=1344
+height=768
+r_frame_rate=24/1
+nb_frames=124
+codec_name=aac
+r_frame_rate=0/0
+nb_frames=163
+duration=5.166667
+=== fasth3 START 2026-12-28 21:51:44 ===
+=== fasth3 END rc=0 2026-12-28 21:55:04 ===
+      199.80 real         2.06 user        75.89 sys
+         26473021440  maximum resident set size
+        338154118202  cycles elapsed
+-rw-------  1 cyliu99  staff    12M Dec 28 21:55 /Users/cyliu99/AI/h3-speed-project-20261210/lowmem_bench_20261228/fasth3_124f.mp4
+codec_name=h264
+width=1344
+height=768
+r_frame_rate=24/1
+nb_frames=124
+codec_name=aac
+r_frame_rate=0/0
+nb_frames=163
+duration=5.166667
+=== pih3 START 2026-12-28 21:55:04 ===
+=== pih3 END rc=0 2026-12-28 21:56:52 ===
+      108.01 real         1.60 user        40.26 sys
+         24483479552  maximum resident set size
+        176146835464  cycles elapsed
+-rw-------  1 cyliu99  staff    12M Dec 28 21:56 /Users/cyliu99/AI/h3-speed-project-20261210/lowmem_bench_20261228/pih3_124f.mp4
+codec_name=h264
+width=1344
+height=768
+r_frame_rate=24/1
+nb_frames=124
+codec_name=aac
+r_frame_rate=0/0
+nb_frames=163
+duration=5.166667
+=== pdmd START 2026-12-28 21:56:52 ===
+=== pdmd END rc=0 2026-12-28 21:58:46 ===
+      114.01 real         3.19 user        39.25 sys
+         24483430400  maximum resident set size
+        176790560086  cycles elapsed
+-rw-------  1 cyliu99  staff    16M Dec 28 21:58 /Users/cyliu99/AI/h3-speed-project-20261210/lowmem_bench_20261228/pdmd_124f.mp4
+codec_name=h264
+width=1344
+height=768
+r_frame_rate=24/1
+nb_frames=124
+codec_name=aac
+r_frame_rate=0/0
+nb_frames=163
+duration=5.166667
+DONE
