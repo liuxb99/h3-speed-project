@@ -60,6 +60,10 @@ impl ResidentVideoPair {
             return Err("invalid explicit video still task".into());
         }
         let shape=GenerationShape::new_video_still(width,height)?;
+        if !self.dit.as_ref().unwrap().video_still_resident_ready() ||
+           !self.decoder.as_ref().unwrap().video_still_resident_ready() {
+            return Err("video still requires already loaded nonstreaming video weights and decoder".into());
+        }
         if cancelled(){return Err("still cancelled before dispatch".into());}
         self.pending=true;
         let result=(|| -> Result<Tensor,Box<dyn Error>> {
