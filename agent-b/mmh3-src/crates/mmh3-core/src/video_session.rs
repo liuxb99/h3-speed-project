@@ -71,8 +71,9 @@ pub fn parse(raw:&[u8])->Result<VideoSession,String>{
         return Err("session settings, explicit native INT8/FP16, prompt or budget invalid".into());
     }
     let jobs=get(&v,"jobs")?.as_array().ok_or("jobs must be array")?;
-    if jobs.len()!=11{return Err("first sequence requires five videos, one still, five videos".into());}
-    let mut ids=BTreeSet::new();let mut outputs=BTreeSet::new();let mut parsed=Vec::with_capacity(11);
+    if !matches!(jobs.len(),3|11){return Err("sequence requires one or five videos on each side of one still".into());}
+    let middle=jobs.len()/2;
+    let mut ids=BTreeSet::new();let mut outputs=BTreeSet::new();let mut parsed=Vec::with_capacity(jobs.len());
     let mut fixed_video=None;
     for (i,j) in jobs.iter().enumerate(){
         exact(j,&["id","frames","image_vae","output"])?;
@@ -80,11 +81,11 @@ pub fn parse(raw:&[u8])->Result<VideoSession,String>{
         let frames=usize::try_from(integer(j,"frames")?).map_err(|_|"frames overflow")?;
         let image=text(j,"image_vae")?;
         let mode=video_task_mode(frames,Some(image))?;
-        let still=i==5;
+        let still=i==middle;
         let extension=if still{".png"}else{".mp4"};
         let Some(stem)=output.strip_suffix(extension) else{return Err("wrong output extension".into());};
         if !simple(id)||!simple(stem)||!ids.insert(id)||!outputs.insert(output)||image!="off"||
-           still!=(mode==VideoTaskMode::ExplicitVideoStill) || (!still&&!matches!(frames,5|22)) {
+           still!=(mode==VideoTaskMode::ExplicitVideoStill) || (!still&&(!matches!(frames,5|22)||(jobs.len()==3&&frames!=5))) {
             return Err("job order, frames, ID, output name or modality invalid".into());
         }
         if !still {
@@ -100,14 +101,22 @@ pub fn parse(raw:&[u8])->Result<VideoSession,String>{
 #[cfg(test)]
 mod tests{
     use super::*;
-    fn valid()->String{
+    fn valid_n(n:usize,video:usize)->String{
         let pin=|s:&str|format!(r#"{{"path":"/models/{s}.safetensors","bytes":123,"sha256":"{}"}}"#,"a".repeat(64));
-        let jobs=(0..11).map(|i|{
-            let still=i==5;format!(r#"{{"id":"job-{i}","frames":{},"image_vae":"off","output":"job-{i}.{}"}}"#,
-                if still{1}else{22},if still{"png"}else{"mp4"})
+        let jobs=(0..n).map(|i|{
+            let still=i==n/2;format!(r#"{{"id":"job-{i}","frames":{},"image_vae":"off","output":"job-{i}.{}"}}"#,
+                if still{1}else{video},if still{"png"}else{"mp4"})
         }).collect::<Vec<_>>().join(",");
         format!(r#"{{"schema":"{SCHEMA}","models":{{"dit":{},"text_encoder":{},"video_vae":{},"audio_vae":{}}},"config":{{"width":512,"height":288,"steps":8,"seed":42,"shift_video":12,"shift_audio":3,"vram_budget_gib":48,"prompt":"Original lantern scene","linear_precision":"int8","attention_precision":"fp16"}},"jobs":[{jobs}]}}"#,
                 pin("dit"),pin("te"),pin("vae"),pin("audio"))
+    }
+    fn valid()->String{valid_n(11,22)}
+    #[test]
+    fn exact_three_job_minimum(){
+        let p=parse(valid_n(3,5).as_bytes()).unwrap();
+        assert_eq!(p.jobs.iter().map(|j|j.frames).collect::<Vec<_>>(),vec![5,1,5]);
+        assert!(parse(valid_n(3,22).as_bytes()).is_err());
+        assert!(parse(valid_n(5,5).as_bytes()).is_err());
     }
     #[test]
     fn exact_first_sequence(){
