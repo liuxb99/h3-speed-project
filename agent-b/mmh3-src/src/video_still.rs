@@ -78,6 +78,67 @@ impl ResidentVideoPair {
         Ok(())
     }
 
+    /// The exact existing joint video sampling semantics on the very same
+    /// resident pair. This sequence route is local dense uniform Euler only;
+    /// the ordinary generate path and all other recipes remain unchanged.
+    pub(crate) fn video(&mut self,width:usize,height:usize,frames:usize,
+        context:&Tensor,seed:u64,steps:usize,shift_video:f32,shift_audio:f32,
+        mut cancelled:impl FnMut()->bool
+    )->Result<(mmh3_metal::vae::MetalVideoFrames,Tensor),Box<dyn Error>> {
+        use mmh3_core::dit::sampler::Schedule;
+        if self.pending || !matches!((width,height),(512,288)|(512,512)) ||
+            !matches!(frames,5|22) || !(1..=20).contains(&steps) ||
+            !shift_video.is_finite() || shift_video<=0.0 ||
+            !shift_audio.is_finite() || shift_audio<=0.0 ||
+            context.shape.len()!=2 || context.shape[0]==0 || context.shape[0]>4096 ||
+            context.shape[1]!=5120 || context.data.len()!=context.shape[0]*5120 ||
+            !context.data.iter().all(|v|v.is_finite()) {
+            return Err("invalid resident video sequence task".into());
+        }
+        let shape=GenerationShape::new(width,height,frames)?;
+        if shape.frames!=frames {return Err("video sequence must not snap its requested frame count".into());}
+        self.binding.verify(self.dit.as_ref().unwrap(),self.decoder.as_ref().unwrap())?;
+        if cancelled(){return Err("video cancelled before native dispatch".into());}
+        self.pending=true;
+        let result=(||->Result<_,Box<dyn Error>>{
+            let dit=self.dit.as_ref().unwrap();
+            let decoder=self.decoder.as_ref().unwrap();
+            // Revalidate actual unchanged native provenance at every job.
+            let _binding=self.binding.verify(dit,decoder)?;
+            let prepared=dit.prepare_text(context)?;
+            let mut rng=NormalSampler::new(seed);
+            let vd=shape.video_latent_shape();let ad=shape.audio_latent_shape();
+            let mut video=Tensor::new(vd.clone(),rng.samples(vd.iter().product()));
+            let mut audio=Tensor::new(ad.clone(),rng.samples(ad.iter().product()));
+            let schedule=Schedule::uniform(steps,shift_video,shift_audio);
+            for step in 0..steps {
+                if cancelled(){return Err("video cancelled between native steps".into());}
+                let input=DitInputs{video:video.clone(),audio:audio.clone(),context:context.clone(),
+                    context_modalities:vec![],keyframes:vec![],references:vec![],
+                    sigma:schedule.video[step],shift_video,shift_audio};
+                let out=prepared.forward(&input,&[],None)?;
+                if out.video.len()!=video.data.len() || out.audio.len()!=audio.data.len() ||
+                    !out.video.iter().chain(&out.audio).all(|v|v.is_finite()) {
+                    return Err("invalid resident joint native velocity".into());
+                }
+                euler_step(&mut video.data,&out.video,schedule.video[step],schedule.video[step+1]);
+                euler_step(&mut audio.data,&out.audio,schedule.audio[step],schedule.audio[step+1]);
+                if !video.data.iter().chain(&audio.data).all(|v|v.is_finite()) {
+                    return Err("invalid resident joint Euler".into());
+                }
+            }
+            if cancelled(){return Err("video cancelled before resident VAE".into());}
+            let decoded=decoder.decode_device(&video)?;
+            if decoded.shape()!=[3,frames,height,width] {
+                return Err("resident native video shape mismatch".into());
+            }
+            if cancelled(){return Err("video cancelled after resident VAE".into());}
+            Ok((decoded,audio))
+        })();
+        self.fence()?;
+        result
+    }
+
     /// Prompt-only, full dense video DiT, exact T1 and zero audio. The caller
     /// supplies already-encoded context from the existing native TE path.
     /// This is a functional native sampler/decoder entry point, not a new
