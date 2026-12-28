@@ -63,5 +63,7 @@ func TestTransportNoAuthorityAndCancelled(t *testing.T){
     }
     if _,e:=fetchStatusOnce(nil,[]byte(fakeCredential),f);e==nil||calls!=0{t.Fatal(calls,e)}
     ctx,cancel:=context.WithCancel(context.Background());cancel()
-    if _,e:=fetchStatusOnce(ctx,[]byte(fakeCredential),f);e==nil{t.Fatal("cancelled accepted")}
+    if _,e:=fetchStatusOnce(ctx,[]byte(fakeCredential),f);e==nil||calls!=0{t.Fatal("cancelled accepted or touched transport")}
+    var typedNil fakeRoundTrip
+    if _,e:=fetchStatusOnce(context.Background(),[]byte(fakeCredential),typedNil);e==nil{t.Fatal("typed nil accepted")}
 }
