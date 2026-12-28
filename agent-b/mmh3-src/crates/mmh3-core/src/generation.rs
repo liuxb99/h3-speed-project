@@ -124,6 +124,27 @@ mod tests {
     }
 
     #[test]
+    fn native_one_token_and_repeat_five_are_not_numerically_assumed_equal() {
+        // Native video VAE T1 decodes a single temporal token and keeps its
+        // last local pixel frame. Repeat-five schemes have five temporal
+        // tokens and can select the same local index but different attention
+        // context. Even a toy attention with identical video values and one
+        // register can differ simply from normalization multiplicity.
+        let video_patch=4;
+        let native=(1usize,video_patch-1);
+        let repeated=(5usize,3usize);
+        assert_eq!(native.1,repeated.1);
+        assert_ne!(native.0,repeated.0);
+        let attention=|tokens:usize| {
+            let a=(tokens as f64)*1.0_f64.exp();
+            2.0*a/(1.0+a)
+        };
+        assert!((attention(native.0)-attention(repeated.0)).abs()>0.3);
+        // This is not a VAE checkpoint numerical oracle: real Metal and
+        // CUDA video-VAE decode must be compared independently.
+    }
+
+    #[test]
     fn snaps_to_the_reference_grid() {
         let shape = GenerationShape::new(1344, 768, 120).unwrap();
         assert_eq!(
