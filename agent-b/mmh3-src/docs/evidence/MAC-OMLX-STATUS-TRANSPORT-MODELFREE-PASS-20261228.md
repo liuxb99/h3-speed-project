@@ -1,0 +1,19 @@
+# Mac native pure Go scoped status transport ACTUAL model-free PASS
+Program aa42380bfca4701b36273bb919ab42584bb04195. Existing schema source unchanged from5a197acf. New transport dormant, no status credentials, no paths or environment containing keys read, no listener/network request to actual status endpoint, no proxy/redirect/no reused connection, no fallback. Exact URL http://127.0.0.1:8080/api/status, fixed GET with explicit approved scoped credential supplied by trusted internal operator only (not available or approved now). Bounded body and timeout, generic errors do not expose fake key. In-memory RoundTripper only in tests. No fake identity assertions or lease activation.
+
+Actual Mac Go1.27.2 arm64: `go test -p 1 -count=1 -v .` isolated, offline GOPROXY=off CGO0/GOMAXPROCS1. Package PASS0.353s, test scope5 main: TestStatusAdmissionSnapshots and TestNativeOSAndOwnerNegative (prior schema), TestTransportExactOneRequest, TestTransportDeniedAndNoRetry, TestTransportNoAuthorityAndCancelled. Includes exact method/destination/auth fake/deadline, 3xx/401/403/404/429/500 reject without second fake request, null/missing/oversize payload, generic redacted transport errors, absent/invalid/cancelled/typed-nil authority/no calls. Current actual transport auth remains NOT_VERIFIED. No actual status endpoint call.
+
+Actual supervisor phase8.33059s, RC0, own group60712 PID=PGID=SID, absent/no-live, no signal. 23 samples min OS Free+Inactive59.974487GiB, pressure1, swap4142.75MiB<5120, swapout135291360 unchanged, protected health200, no observed outgroup. Source exact before/after all4 Git blobs. Existing protected services untouched. Stage ~/AI/director-omlx-transport.NawMj7Tu. Raw SHA256:
+- gate.go d27f43ba1227fae1e84b5d57a135c91762c3b45179601cba120e7996dae865cf
+- gate_test.go 44da8473e5576f507f67a3dd94c72da298b4b8a6ecaa6d400501d9a087329068
+- transport.go db222df40bcf325a54c077db1495c09647410abcf19a5d3883eaeec3cdaf9f1e
+- transport_test.go 82d2a7f02485107a15a010e23407989e3d04190886ff267e3bd58953c5ffe009
+- manifest.json e2731bdf5c0148808b77e92370d3358e83e5ef899e0770c3e8ce1dbc3e4bd708
+- supervisor.py 7bc6f4e13e014f48f413f164491430c7cd8d08ed6694aa9dd9c030260c44a909
+- receipt.json bb01aae0b24f5fe35d762b8aa932a988f69ae49e443225b60632545a9ca48685
+- resource.jsonl bf5f6f9f1f5b5accfbb2afd28c08038df9810bcd68a58b38f617e4f9cbae0d51
+- test.stdout 06d1e5417043a8f9cec7f2a3c77d7aa62023fdaeb3a5fb12da18204432886692
+- test.stderr e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+## Legitimate first one-shot lease path (still HOLD)
+Current actual raw status401 and old Director admission404 remain blockers, no credential retrieval attempted. Existing local gateway source cmd/main.go SHA f1f025bbd584bfc4c6ffc11c9478871b5e3645a8fdb750456fb895a76dbea431 shows trusted operator private input for existing scoped key and WhoIs, not a public raw status API. A future separately approved operator invocation may reuse *existing authorized scoped status authority* only via its existing trusted private acquisition mechanism. No ask Jason to obtain another API key, no change to private Tailnet auth. Need independent source review and concrete authorized existing identity before wiring this function into isolated Director runner, then actual authorized GET complete fresh counters and compare current OS/owner/process snapshot. Return NOT_ACQUIRED until genuine existing capacity-one journal reservation from approved Director runner. Same old resource mac/large-video exact journal/receipt authority, exact new immutable native binary SHA123e8989... and fixed manifest SHA/5-1-5 artifacts, old launcher and service unchanged. Explicit separate user permission for enrollment and actual GPU. Existing Director early 404 check not bypassed or modified. No new public endpoint, process service, arbitrary host command, or key value copying. No actual model or rendering now.
