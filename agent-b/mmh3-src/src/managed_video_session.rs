@@ -12,6 +12,11 @@ use std::{error::Error,fs::{self,File,OpenOptions,DirBuilder},io::{Read,Write},
 type Result<T>=std::result::Result<T,Box<dyn Error>>;
 const MAX_ARTIFACT:u64=256*1024*1024;
 
+// A failed fence is not completion. Do not run dependent owner destructors.
+fn retain_on_unknown<T>(owner:T,gate:Result<()>)->Result<T>{
+    match gate {Ok(())=>Ok(owner),Err(e)=>{std::mem::forget(owner);Err(e)}}
+}
+
 #[derive(Clone,Copy,PartialEq,Eq)]
 struct Stamp {dev:u64,ino:u64,len:u64,mtime:i64,mtime_ns:i64,ctime:i64,ctime_ns:i64}
 fn stamp(path:&Path)->Result<Stamp>{
@@ -184,16 +189,10 @@ pub fn run(s:&VideoSession,root:&Path,manifest_sha:&str)->Result<()>{
     // claim the Director terminal release; the outer wrapper requires zero.
     let audio_fence=mmh3_metal::existing_device().ok_or("missing existing audio device")
         .and_then(|d|d.synchronize().map_err(|_|"audio decoder fence failed"));
-    if let Err(e)=audio_fence {
-        std::mem::forget(audio_decoder);
-        std::mem::forget(pair); // whole borrowed pair remains quarantined on uncertain device fence
-        return Err(e.into());
-    }
+    let (audio_decoder,mut pair)=retain_on_unknown((audio_decoder,pair),audio_fence.map_err(Into::into))?;
     drop(audio_decoder);
-    if let Err(e)=pair.fence(){
-        std::mem::forget(pair); // no dependent owner drop on uncertain terminal fence
-        return Err(e);
-    }
+    let pair_gate=pair.fence();
+    let pair=retain_on_unknown(pair,pair_gate)?;
     if let Err(held)=owner.return_verified_video_still_pair(pair){
         // Preserve a refused holder until process exit; no cached-owner
         // replacement or success terminal evidence is inferred.
@@ -203,4 +202,22 @@ pub fn run(s:&VideoSession,root:&Path,manifest_sha:&str)->Result<()>{
     owner.release_all();
     if let Some(device)=mmh3_metal::existing_device(){device.synchronize()?;}
     result
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use std::{cell::Cell,rc::Rc};
+    struct Owner(Rc<Cell<usize>>);
+    impl Drop for Owner{fn drop(&mut self){self.0.set(self.0.get()+1);}}
+    #[test]
+    fn uncertain_session_fence_retains_all_dependent_owners(){
+        let count=Rc::new(Cell::new(0));
+        let a=Owner(count.clone());let b=Owner(count.clone());
+        let result=retain_on_unknown((a,b),Err("synthetic unknown device fence".into()));
+        assert!(result.is_err());assert_eq!(count.get(),0);
+        let c=Owner(count.clone());let d=Owner(count.clone());
+        let ok=retain_on_unknown((c,d),Ok(())).unwrap();
+        assert_eq!(count.get(),0);drop(ok);assert_eq!(count.get(),2);
+    }
 }
