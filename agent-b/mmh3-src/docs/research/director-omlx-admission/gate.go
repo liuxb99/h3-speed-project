@@ -52,6 +52,7 @@ func ParseOMLXStatus(httpCode int, body []byte) (Status,error) {
     state,e:=str("status")
     if e!=nil||state!="ok"{return s,errors.New("oMLX not ok")}
     if s.Version,e=str("version");e!=nil{return Status{},e}
+    if s.Version!="0.8.9"{return Status{},errors.New("unqualified oMLX status schema version")}
     number:=func(key string)(uint64,error){
         var v *uint64
         if e:=json.Unmarshal(fields[key],&v);e!=nil||v==nil{return 0,fmt.Errorf("missing or invalid %s",key)}
@@ -91,7 +92,7 @@ type Verdict struct {
 func Evaluate(s Status,n Snapshot,need uint64) Verdict {
     v:=Verdict{Lease:"NOT_ACQUIRED"}
     deny:=func(reason string) Verdict {v.Reason=reason;return v}
-    if s.Version==""||!s.MemoryMaxKnown||s.MemoryMax==0||s.MemoryUsed>s.MemoryMax{return deny("telemetry unknown")}
+    if s.Version!="0.8.9"||!s.MemoryMaxKnown||s.MemoryMax==0||s.MemoryUsed>s.MemoryMax{return deny("telemetry unknown")}
     if s.Active!=0||s.Waiting!=0||s.Loading!=0{return deny("oMLX busy or loading")}
     if n.PressureLevel!=1||n.PageBytes!=16384||n.SwapLimit==0||n.SwapUsed>=n.SwapLimit||n.SwapOut!=n.PriorSwapOut {
         return deny("native OS pressure/swap gate")
