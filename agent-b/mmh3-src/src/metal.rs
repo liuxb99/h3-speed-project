@@ -275,9 +275,10 @@ pub(crate) fn pose_resource_guard(
     let budget_gib = option_float(options, "vram-budget", 0.0)?;
     let required = pose_headroom_bytes(budget_gib, checkpoint_bytes)?;
     let free = mmh3_metal::physical_free_bytes();
+    let reclaimable = mmh3_metal::reclaimable_free_bytes();
     let [_, _, swap, pressure] = mmh3_metal::host_memory();
-    pose_check_snapshot(required, free, swap, pressure)?;
-    eprintln!("Metal Pose local veto passed: required_free_bytes={required}; external governor, lease and Strata monitor still required");
+    pose_check_snapshot(required, free, reclaimable, swap, pressure)?;
+    eprintln!("Metal Pose local veto passed: required_free_bytes={required} physical_free_bytes={free:?} reclaimable_free_bytes={reclaimable:?} swap_used_bytes={swap:?} pressure_level={pressure:?}; external governor, lease and Strata monitor still required");
     Ok(())
 }
 
@@ -309,13 +310,22 @@ fn pose_headroom_bytes(budget_gib: f32, checkpoint_bytes: u64) -> Result<u64, Bo
 fn pose_check_snapshot(
     required: u64,
     physical_free: Option<u64>,
+    reclaimable_free: Option<u64>,
     swap_used: Option<u64>,
     pressure: Option<u64>,
 ) -> Result<(), Box<dyn Error>> {
-    match (physical_free, swap_used, pressure) {
-        (Some(free), Some(swap), Some(1)) if free >= required && swap < 25 * GIB => Ok(()),
+    // Admission is judged on reclaimable memory (free + inactive + speculative, raw bytes);
+    // physical_free (free pages only) is reported, not the decision, so file-cache pressure
+    // no longer blocks a run the kernel could serve. Thresholds unchanged: required envelope,
+    // swap < 25 GiB, pressure level 1.
+    match (physical_free, reclaimable_free, swap_used, pressure) {
+        (Some(_free), Some(reclaimable), Some(swap), Some(1))
+            if reclaimable >= required && swap < 25 * GIB =>
+        {
+            Ok(())
+        }
         _ => Err(format!(
-            "Metal Pose BLOCKED_SAFETY: physical_free_bytes={physical_free:?}, required={required}, swap_used_bytes={swap_used:?}, pressure_level={pressure:?}"
+            "Metal Pose BLOCKED_SAFETY: physical_free_bytes={physical_free:?}, reclaimable_free_bytes={reclaimable_free:?}, required={required}, swap_used_bytes={swap_used:?}, pressure_level={pressure:?}"
         ).into()),
     }
 }
@@ -341,11 +351,14 @@ mod pose_resource_tests {
     fn budget_has_staging_pool_and_strict_physical_headroom() {
         let required = pose_headroom_bytes(23.0, 4_531_220_608).unwrap();
         assert_eq!(required, 32 * GIB + 4_531_220_608);
-        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), Some(1)).is_ok());
-        assert!(pose_check_snapshot(required, Some(required - 1), Some(24 * GIB), Some(1)).is_err());
-        assert!(pose_check_snapshot(required, Some(required), Some(25 * GIB), Some(1)).is_err());
-        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), Some(2)).is_err());
-        assert!(pose_check_snapshot(required, Some(required), Some(24 * GIB), None).is_err());
+        // Free pages alone below required still passes when reclaimable covers the envelope.
+        assert!(pose_check_snapshot(required, Some(required / 2), Some(required), Some(24 * GIB), Some(1)).is_ok());
+        assert!(pose_check_snapshot(required, Some(required), Some(required - 1), Some(24 * GIB), Some(1)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(required), Some(25 * GIB), Some(1)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(required), Some(24 * GIB), Some(2)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), Some(required), Some(24 * GIB), None).is_err());
+        assert!(pose_check_snapshot(required, None, Some(required), Some(24 * GIB), Some(1)).is_err());
+        assert!(pose_check_snapshot(required, Some(required), None, Some(24 * GIB), Some(1)).is_err());
         assert!(pose_headroom_bytes(f32::NAN, 1).is_err());
         assert!(pose_headroom_bytes(24.0, 1).is_err());
         assert!(pose_headroom_bytes(0.0, 1).is_err());

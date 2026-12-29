@@ -134,6 +134,7 @@ unsafe extern "C" {
     fn mmh3_metal_release_idle(context: *mut c_void, output: *mut u64) -> i32;
     fn mmh3_metal_host_memory(output: *mut u64);
     fn mmh3_metal_physical_free_bytes() -> u64;
+    fn mmh3_metal_reclaimable_free_bytes() -> u64;
     fn mmh3_metal_alloc(context: *mut c_void, bytes: usize, data: *const c_void) -> *mut c_void;
     fn mmh3_metal_wrap(
         context: *mut c_void,
@@ -221,6 +222,14 @@ pub fn physical_free_bytes() -> Option<u64> {
     (bytes != u64::MAX).then_some(bytes)
 }
 
+/// Free plus reclaimable (inactive + speculative) pages, in raw bytes. This is the
+/// amount the kernel can yield for new allocations; `physical_free_bytes` is free pages only.
+pub fn reclaimable_free_bytes() -> Option<u64> {
+    // SAFETY: platform query without arguments or retained pointers.
+    let bytes = unsafe { mmh3_metal_reclaimable_free_bytes() };
+    (bytes != u64::MAX).then_some(bytes)
+}
+
 /// Current RSS, physical footprint, system swap used, and Darwin pressure level.
 /// Missing counters are None, not zero. These readings are not an admission decision.
 pub fn host_memory() -> [Option<u64>; 4] {
@@ -237,25 +246,43 @@ pub fn allocated_bytes() -> usize {
 
 /// Holds this process to `bytes`, beyond which an allocation fails as it would on a device that
 /// small. Zero lifts the limit.
+pub fn limit_bytes() -> usize { LIMIT.load(Ordering::Relaxed) }
+
 pub fn set_allocation_limit(bytes: usize) {
     LIMIT.store(bytes, Ordering::Relaxed);
 }
 
 /// Counts `bytes` more in this process's allocations, unless they would take it past its limit.
 fn reserve(bytes: usize) -> Result<()> {
-    ALLOCATED
+    let before = ALLOCATED.load(Ordering::Relaxed);
+    let result = ALLOCATED
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |allocated| {
             let limit = LIMIT.load(Ordering::Relaxed);
             allocated
                 .checked_add(bytes)
                 .filter(|&total| limit == 0 || total <= limit)
         })
-        .map(|_| ())
-        .map_err(|_| {
-            Error::out_of_memory(format!(
-                "{bytes} bytes would take this process past its limit"
-            ))
-        })
+        .map(|_| ());
+    if result.is_ok() && bytes >= 64 << 20 && std::env::var_os("MMH3_DEBUG_RESERVE").is_some() {
+        eprintln!(
+            "RESERVE bytes={bytes} allocated {before} -> {} (limit {})",
+            ALLOCATED.load(Ordering::Relaxed),
+            LIMIT.load(Ordering::Relaxed)
+        );
+    }
+    result.map_err(|_| {
+        if std::env::var_os("MMH3_DEBUG_RESERVE").is_some() {
+            eprintln!(
+                "reserve_fail bytes={bytes} allocated={} limit={}\n{}",
+                ALLOCATED.load(Ordering::Relaxed),
+                LIMIT.load(Ordering::Relaxed),
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
+        Error::out_of_memory(format!(
+            "{bytes} bytes would take this process past its limit"
+        ))
+    })
 }
 
 /// The pages of Apple silicon, which a buffer over host memory starts on and spans whole.
@@ -551,6 +578,14 @@ unsafe impl Sync for Allocation {}
 
 impl Drop for Allocation {
     fn drop(&mut self) {
+        if self.bytes >= 64 << 20 && std::env::var_os("MMH3_DEBUG_RESERVE").is_some() {
+            eprintln!(
+                "FREE bytes={} allocated {} -> {}",
+                self.bytes,
+                ALLOCATED.load(Ordering::Relaxed),
+                ALLOCATED.load(Ordering::Relaxed).saturating_sub(self.bytes)
+            );
+        }
         ALLOCATED.fetch_sub(self.bytes, Ordering::Relaxed);
         // SAFETY: this is the final Rust buffer owner. Pending commands retain the Metal buffer.
         unsafe { mmh3_metal_free(self.device.0.0.as_ptr(), self.pointer.as_ptr()) }

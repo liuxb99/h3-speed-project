@@ -25,7 +25,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Memory a model leaves free beside what it keeps and what its calls compute in.
-const HEADROOM: usize = 1 << 30;
+const HEADROOM: usize = 1 << 33;
 /// The regions units read on the way take turns in: one the GPU reads, one ready for it, and one
 /// the reader fills.
 const REGIONS: usize = 3;

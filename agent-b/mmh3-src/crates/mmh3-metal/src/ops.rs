@@ -466,7 +466,7 @@ impl Array {
                 halves
             };
             return Self::product_of_packed(
-                device, &packed, scales, weight, rows, cols, outputs, precision, finish,
+                device, &packed, scales, weight, rows, cols, outputs, precision, finish, 0,
             );
         }
 
@@ -519,7 +519,11 @@ impl Array {
         outputs: usize,
         precision: LinearPrecision,
         finish: Finish,
+        row_start: usize,
     ) -> Result<Self> {
+        if std::env::var_os("MMH3_DEBUG_RESERVE").is_some() {
+            eprintln!("PRODUCT rows={rows} cols={cols} outputs={outputs} precision={precision:?}");
+        }
         finish.check(rows, outputs)?;
         if finish.swiglu && precision != LinearPrecision::Int8 {
             return Err(Error::new("SwiGLU is the INT8 product's own".into()));
@@ -616,6 +620,9 @@ impl Array {
                 } else {
                     product_band(rows, outputs, cols)
                 },
+                // p[6]: the first row of the whole input this slab starts at; only the
+                // INT8 kernel reads it, the FP16 one takes six parameters.
+                row_start as u32,
             ],
             if precision == LinearPrecision::Int8 {
                 rows.div_ceil(INT8_PRODUCT_TILE) * outputs.div_ceil(INT8_PRODUCT_TILE)
@@ -734,6 +741,68 @@ impl Array {
             false,
         )?;
         Ok(out)
+    }
+
+    /// `slice` written into an existing `out` of the slice's shape.
+    pub(crate) fn slice_into(
+        &self, row: usize, rows: usize, col: usize, cols: usize, out: &Self,
+    ) -> Result<()> {
+        if row.checked_add(rows).is_none_or(|end| end > self.rows)
+            || col.checked_add(cols).is_none_or(|end| end > self.cols)
+            || out.shape() != [rows, cols]
+        {
+            return Err(Error::new("slice is outside the array".into()));
+        }
+        self.device().run(
+            "slice_rows",
+            &[&self.buffer, &out.buffer],
+            &[
+                out.len() as u32,
+                self.cols as u32,
+                cols as u32,
+                row as u32,
+                col as u32,
+            ],
+            out.len(),
+            false,
+        )
+    }
+
+    /// Add a `[1, cols]` row vector into `self`, in place.
+    pub(crate) fn add_row_vec_into(&self, vec: &Self) -> Result<()> {
+        if vec.shape() != [1, self.cols] {
+            return Err(Error::new("row vector does not match array width".into()));
+        }
+        self.device().run(
+            "binary_op",
+            &[&self.buffer, &vec.buffer, &self.buffer],
+            &[self.len() as u32, vec.len() as u32, 0],
+            self.len(),
+            false,
+        )
+    }
+
+    /// `self[out_row..out_row+rhs.rows] + rhs`, written into `out` at `out_row`,
+    /// for `self` and `out` sharing the row layout (e.g. hidden and its accumulator).
+    pub(crate) fn add_offset(&self, rhs: &Self, out: &Self, row: usize) -> Result<()> {
+        if rhs.cols != self.cols || rhs.cols != out.cols
+            || row.checked_add(rhs.rows).is_none_or(|end| end > self.rows || end > out.rows)
+        {
+            return Err(Error::new("offset add does not fit".into()));
+        }
+        self.device().run(
+            "binary_op_offset",
+            &[&self.buffer, &rhs.buffer, &out.buffer],
+            &[
+                rhs.len() as u32,
+                rhs.len() as u32,
+                0,
+                (row * out.cols) as u32,
+                (row * self.cols) as u32,
+            ],
+            rhs.len(),
+            false,
+        )
     }
 
     pub fn concat(parts: &[Self], columns: bool) -> Result<Self> {
@@ -1421,6 +1490,10 @@ pub(crate) struct PackedRows {
 }
 
 impl PackedRows {
+    pub(crate) fn row_count(&self) -> usize {
+        self.rows
+    }
+
     /// Whether rows of `width` values at `precision` can be packed by `add_norm_pack`.
     pub(crate) fn fit(width: usize, precision: LinearPrecision) -> bool {
         precision != LinearPrecision::Fp32
@@ -1460,6 +1533,45 @@ impl PackedRows {
             outputs,
             self.precision,
             finish,
+            0,
+        )
+    }
+
+    /// The product of `row_count` rows of these packed rows starting at `row_start`, writing
+    /// into a fresh array of that many rows. The INT8 kernel reads the whole packed input
+    /// from `row_start` and counts the slab's rows from it, so a slab's product is the
+    /// corresponding rows of the whole product.
+    pub(crate) fn product_rows(
+        &self,
+        weight: &Buffer,
+        outputs: usize,
+        finish: Finish,
+        row_start: usize,
+        row_count: usize,
+    ) -> Result<Array> {
+        if row_start.checked_add(row_count).is_none_or(|end| end > self.rows)
+            || outputs.checked_mul(self.cols) != Some(weight.0.bytes)
+            || [
+                row_count * self.cols,
+                outputs * self.cols,
+                row_count * outputs,
+            ]
+            .iter()
+            .any(|&n| n > i32::MAX as usize)
+        {
+            return Err(Error::new("packed matrix shape mismatch".into()));
+        }
+        Array::product_of_packed(
+            self.scales.device(),
+            &self.buffer,
+            &self.scales,
+            weight,
+            row_count,
+            self.cols,
+            outputs,
+            self.precision,
+            finish,
+            row_start,
         )
     }
 
@@ -1568,6 +1680,30 @@ fn float_attention(
 }
 
 /// `flash_attention` over independent windows in packed FP16 query, key and value buffers.
+/// Copies `rows` rows of `row_bytes` bytes from `src` at row `src_row` to `dst` at row
+/// `dst_row`, for assembling a slab product into the array of the whole.
+pub(crate) fn copy_row_bytes(
+    device: &Device,
+    src: &Buffer,
+    dst: &Buffer,
+    row_bytes: usize,
+    src_row: usize,
+    dst_row: usize,
+    rows: usize,
+) -> Result<()> {
+    device.run(
+        "copy_row_bytes",
+        &[src, dst],
+        &[
+            row_bytes as u32,
+            src_row as u32,
+            dst_row as u32,
+            rows as u32,
+        ],
+        rows,
+        false,
+    )
+}
 fn half_attention(
     device: &Device,
     [q, k, v]: [&Buffer; 3],
@@ -1657,6 +1793,26 @@ impl AttentionInputs {
     }
 
     /// Dense attention of every row over every row.
+    /// Attention of this slab's queries against a whole array's keys and values, on the
+    /// matrix units: the slab's own rows attend the `key_rows` rows of the full buffers.
+    pub(crate) fn attend_half_with_key_value(
+        &self,
+        key: &Buffer,
+        value: &Buffer,
+        key_rows: usize,
+    ) -> Result<Array> {
+        let device = &self.query.0.device;
+        half_attention(
+            device,
+            [&self.query, key, value],
+            [self.rows, key_rows, 1],
+            self.heads,
+            self.heads,
+            self.dim,
+            false,
+        )
+    }
+
     pub(crate) fn attend(&self) -> Result<Array> {
         let device = &self.query.0.device;
         if let Some(quantized) = &self.quantized {

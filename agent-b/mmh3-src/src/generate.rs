@@ -227,6 +227,32 @@ fn decode_video(
     if !remote.chunks().is_empty() {
         println!("chunks {:?} decode elsewhere", remote.chunks());
     }
+    #[cfg(feature = "metal")]
+    if options.contains_key("pose-control") {
+        // Pose only: sampling leaves resident models holding most of a 2.6 GiB process
+        // budget, so the VAE load + decode retry with the least-used resident model let
+        // go instead of failing on the first out-of-memory allocation. Whole-video decode
+        // keeps a retry from writing a chunk twice; the streaming path is untouched.
+        let path = path.clone();
+        eprintln!("pose_decode_stage: with_room start allocated={} limit={}", mmh3_metal::allocated_bytes(), mmh3_metal::limit_bytes());
+        let decoded = crate::resident::with_room(|| {
+            let file = SafeTensors::open(Path::new(&path))?;
+            let mut decoder = VideoDecoder::load(&file, "", tile_size, DEFAULT_TILE_OVERLAP_MIN)?;
+            decoder.set_precision(
+                crate::metal::default_linear_precision(),
+                crate::metal::attention_precision(options)?,
+            )?;
+            let decoded = decoder.decode_device_with(video, &mut |chunk| remote.take(chunk))?;
+            drop(decoder);
+            Ok(decoded)
+        })?;
+        output.write_metal_video(&decoded)?;
+        println!(
+            "decoded and submitted the video with {path} in {:.1} s",
+            started.elapsed().as_secs_f64()
+        );
+        return Ok(());
+    }
     #[cfg(feature = "cuda")]
     {
         // The card this machine lends a worker of its own holds its models, and the decode makes

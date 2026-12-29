@@ -29,6 +29,13 @@ kernel void binary_op(device const float *a [[buffer(0)]], device const float *b
         y[i] = p[2] == 0 ? a[i] + b[i % p[1]] : a[i] * b[i % p[1]];
 }
 
+kernel void binary_op_offset(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]],
+                              device float *y [[buffer(2)]], constant uint *p [[buffer(3)]],
+                              uint i [[thread_position_in_grid]]) {
+    if (i < p[0])
+        y[p[3] + i] = a[p[4] + i] + b[i];
+}
+
 kernel void modulation(device const float *x [[buffer(0)]], device const float *m [[buffer(1)]],
                        device const uint *rows [[buffer(2)]],
                        device const float *delta [[buffer(3)]], device float *out [[buffer(4)]],
@@ -1857,4 +1864,24 @@ kernel void warm_touch(device const uchar *x [[buffer(0)]],
     if (i >= p[0])
         return;
     atomic_fetch_add_explicit(sink, (uint)x[i * 4096u] + 1u, memory_order_relaxed);
+}
+
+// Copy `rows` rows of `row_bytes` bytes from `src` at row `p[1]` to `dst` at row `p[2]`,
+// one thread per row, for assembling a slab product into the array of the whole.
+[[kernel]] void copy_row_bytes(device const uint8_t *src [[buffer(0)]],
+                          device uint8_t *dst [[buffer(1)]],
+                          constant uint *p [[buffer(2)]], uint i [[thread_position_in_grid]]) {
+    if (i >= p[3])
+        return;
+    const uint row_bytes = p[0];
+    device const uint8_t *from = src + (p[1] + i) * row_bytes;
+    device uint8_t *to = dst + (p[2] + i) * row_bytes;
+    uint b = 0;
+    for (; b + 16 <= row_bytes; b += 16) {
+        *reinterpret_cast<device ushort4 *>(to + b) = *reinterpret_cast<device const ushort4 *>(from + b);
+        *reinterpret_cast<device ushort4 *>(to + b + 8) =
+            *reinterpret_cast<device const ushort4 *>(from + b + 8);
+    }
+    for (; b < row_bytes; ++b)
+        to[b] = from[b];
 }

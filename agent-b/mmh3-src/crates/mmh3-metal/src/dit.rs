@@ -3,7 +3,7 @@
 use crate::{
     AttentionPrecision, Device, Error, Result,
     model::Weights,
-    ops::{Array, PackedRows, RowMap, attends_in_half},
+    ops::{Array, PackedRows, RowMap, attends_in_half, copy_row_bytes, Finish},
     shard::ShardContext,
     sparse::SparsePass,
     streaming::{Pass, Stream, fits},
@@ -629,15 +629,43 @@ impl MetalDit {
         angles: Option<&Array>,
         sparse: Option<BlockSparse>,
     ) -> Result<Array> {
-        self.attention_with(&self.weights, project, prefix, angles, sparse)
-            }
+        self.attention_with(&self.weights, project, None, 0, prefix, angles, sparse)
+    }
 
-            fn attention_with(
-                &self, weights: &Weights, project: &dyn Fn(&str) -> Result<Array>,
-                prefix: &str, angles: Option<&Array>, sparse: Option<BlockSparse>,
-            ) -> Result<Array> {
-                let name = |suffix: &str| if prefix.is_empty() { suffix.to_owned() } else { format!("{prefix}.{suffix}") };
+    fn attention_with(
+        &self, weights: &Weights, project: &dyn Fn(&str) -> Result<Array>,
+        project_rows: Option<&dyn Fn(&str, usize, usize) -> Result<Array>>,
+        total_rows: usize, prefix: &str, angles: Option<&Array>, sparse: Option<BlockSparse>,
+    ) -> Result<Array> {
+        let name = |suffix: &str| if prefix.is_empty() { suffix.to_owned() } else { format!("{prefix}.{suffix}") };
         let c = &self.config;
+        // Slab the projection when the caller can project a row range of the packed rows: the
+        // query, key and value products are then built one slab at a time, the slab's keys and
+        // values are copied into whole buffers, and every slab attends the whole. Only the
+        // FP16 matrix-unit attention can take a slab's queries against the whole's keys, so this
+        // path needs the INT8 precision that slab path runs.
+        if std::env::var_os("MMH3_DEBUG_RESERVE").is_some() && project_rows.is_some() {
+            eprintln!(
+                "SLABCHECK prefix={prefix} sparse={} half={} prec={:?} dim={} total_rows={total_rows}",
+                sparse.is_some(),
+                attends_in_half(self.device(), weights.attention_precision, c.head_dim),
+                weights.attention_precision,
+                c.head_dim
+            );
+        }
+        if let (Some(project_rows), None) = (project_rows, sparse) {
+            let half = attends_in_half(self.device(), weights.attention_precision, c.head_dim);
+            if half && c.head_dim == 128 {
+                let attended = self.attention_slabs(
+                    weights,
+                    project_rows,
+                    &name,
+                    angles,
+                    total_rows,
+                )?;
+                return Ok(attended);
+            }
+        }
         let qkv =
             profile::measure_synced(self.device(), &profile::ATT_QKV, || project(&name("attn.qkv_proj")))?;
         let norm = |name: &str| -> Result<Array> {
@@ -675,6 +703,246 @@ impl MetalDit {
             weights
                 .linear(&attended, &name("attn.out_proj"))
         })
+    }
+
+    /// Attention with the qkv product built one row slab at a time: each slab's keys and
+    /// values are copied into whole buffers, then every slab's queries attend the whole and
+    /// the out projection is accumulated into one array. At most one slab's query, key and
+    /// value buffers live at a time, so the product never holds more than a slab's outputs
+    /// and the whole's keys and values are the only full-size buffers.
+    fn attention_slabs(
+        &self,
+        weights: &Weights,
+        project_rows: &dyn Fn(&str, usize, usize) -> Result<Array>,
+        name: &dyn Fn(&str) -> String,
+        angles: Option<&Array>,
+        total_rows: usize,
+    ) -> Result<Array> {
+        let c = &self.config;
+        let device = self.device();
+        let inner = c.heads * c.head_dim;
+        let slab = 512.min(total_rows);
+        // Drain the native pool first: idle pooled buffers count against the limit and
+        // otherwise fill the headroom the sampling slabs need.
+        let _ = device.release_idle();
+        let norm = |suffix: &str| -> Result<Array> {
+            let n = name(&format!("attn.{suffix}_norm"));
+            if weights.contains(&format!("{n}.bias")) {
+                return Err(Error::new(format!("{n}: expected an RMS norm")));
+            }
+            weights.vector(&format!("{n}.weight"))
+        };
+        // Pass 1: build each slab's keys and values into whole buffers.
+        let key_full = device.alloc(total_rows * inner * 2, None)?;
+        let value_full = device.alloc(total_rows * inner * 2, None)?;
+        let mut start = 0;
+        while start < total_rows {
+            let count = slab.min(total_rows - start);
+            let qkv = project_rows(&name("attn.qkv_proj"), start, count)?;
+            let slab_angles = angles
+                .map(|a| a.slice(start, count, 0, a.cols))
+                .transpose()?;
+            let inputs = qkv.attention_inputs(
+                c.heads,
+                (&norm("q")?, &norm("k")?),
+                c.norm_eps,
+                slab_angles.as_ref(),
+                true,
+                false,
+                false,
+            )?;
+            copy_row_bytes(device, &inputs.key, &key_full, inner * 2, 0, start, count)?;
+            copy_row_bytes(device, &inputs.value, &value_full, inner * 2, 0, start, count)?;
+            start += count;
+        }
+        // Pass 2: attend each slab's queries against the full keys and values, range by
+        // range (at most 4096 rows), joining each range into the whole as it is made.
+        let mut whole = Array::empty(device, total_rows, c.hidden)?;
+        let mut start = 0;
+        while start < total_rows {
+            let end = (start + 4096).min(total_rows);
+            let mut range = Array::empty(device, end - start, c.hidden)?;
+            let mut s = start;
+            while s < end {
+                let count = slab.min(end - s);
+                let qkv = project_rows(&name("attn.qkv_proj"), s, count)?;
+                let slab_angles = angles
+                    .map(|a| a.slice(s, count, 0, a.cols))
+                    .transpose()?;
+                let inputs = qkv.attention_inputs(
+                    c.heads,
+                    (&norm("q")?, &norm("k")?),
+                    c.norm_eps,
+                    slab_angles.as_ref(),
+                    true,
+                    false,
+                    false,
+                )?;
+                let attended =
+                    inputs.attend_half_with_key_value(&key_full, &value_full, total_rows)?;
+                let projected = weights.linear(&attended, &name("attn.out_proj"))?;
+                copy_row_bytes(
+                    device,
+                    &projected.buffer,
+                    &range.buffer,
+                    c.hidden * 4,
+                    0,
+                    s - start,
+                    count,
+                )?;
+                s += count;
+            }
+            copy_row_bytes(
+                device,
+                &range.buffer,
+                &whole.buffer,
+                c.hidden * 4,
+                0,
+                start,
+                end - start,
+            )?;
+            start = end;
+        }
+        Ok(whole)
+    }
+
+    /// The MLP of one block with the fc1 product built one row slab at a time: each slab's
+    /// fc1 output is SwiGLU-rotated into the fc2 product and accumulated into one delta
+    /// array, so the product never holds more than a slab's expanded rows.
+    fn mlp_slabs(
+        &self,
+        w: &Weights,
+        packed: &PackedRows,
+        normed: Option<&Array>,
+        fc1: &str,
+        fc2: &str,
+        total_rows: usize,
+    ) -> Result<Array> {
+        let c = &self.config;
+        let device = self.device();
+        let slab = 256.min(total_rows);
+        let _ = device.release_idle();
+        // Build the delta range by range and join each range as it is made, so the
+        // peak holds one range beside the packed rows rather than every range at once.
+        let mut delta = Array::empty(device, total_rows, c.hidden)?;
+        let mut start = 0;
+        while start < total_rows {
+            let end = (start + 4096).min(total_rows);
+            let mut range = Array::empty(device, end - start, c.hidden)?;
+            let mut s = start;
+            while s < end {
+                let count = slab.min(end - s);
+                let expanded = w.linear_prepacked_rows(packed, normed, fc1, s, count)?;
+                let w2 = w.weight(&format!("{fc2}.weight"))?;
+                let bias = format!("{fc2}.bias");
+                let bias = if w.contains(&bias) {
+                    Some(w.vector(&bias)?)
+                } else {
+                    None
+                };
+                let scales = w.vector(&format!("{fc2}.weight_scale"))?;
+                let out = expanded.swiglu_rotate_linear_int8(
+                    &w2.buffer,
+                    w2.shape[0],
+                    w.linear_precision,
+                    Finish {
+                        scales: Some(&scales),
+                        bias: bias.as_ref(),
+                        ..Finish::default()
+                    },
+                )?;
+                copy_row_bytes(
+                    device,
+                    &out.buffer,
+                    &range.buffer,
+                    c.hidden * 4,
+                    0,
+                    s - start,
+                    count,
+                )?;
+                s += count;
+            }
+            copy_row_bytes(
+                device,
+                &range.buffer,
+                &delta.buffer,
+                c.hidden * 4,
+                0,
+                start,
+                end - start,
+            )?;
+            start = end;
+        }
+        Ok(delta)
+    }
+
+    /// The MLP of one block from its normed rows, with the fc1 product built one row slab at a
+    /// time: each slab's fc1 output is SwiGLU-rotated into the fc2 product and accumulated
+    /// into one delta array.
+    fn mlp_slabs_from_norm(
+        &self,
+        w: &Weights,
+        norm: &Array,
+        fc1: &str,
+        fc2: &str,
+        total_rows: usize,
+    ) -> Result<Array> {
+        let c = &self.config;
+        let device = self.device();
+        let slab = 128.min(total_rows);
+        let _ = device.release_idle();
+        // Build the delta range by range and join each range as it is made, so the
+        // peak holds one range beside the norm rather than every range at once.
+        let mut delta = Array::empty(device, total_rows, c.hidden)?;
+        let mut start = 0;
+        while start < total_rows {
+            let end = (start + 4096).min(total_rows);
+            let mut range = Array::empty(device, end - start, c.hidden)?;
+            let mut s = start;
+            while s < end {
+                let count = slab.min(end - s);
+                let expanded = w.linear(&norm.slice(s, count, 0, norm.cols)?, fc1)?;
+                let w2 = w.weight(&format!("{fc2}.weight"))?;
+                let bias = format!("{fc2}.bias");
+                let bias = if w.contains(&bias) {
+                    Some(w.vector(&bias)?)
+                } else {
+                    None
+                };
+                let scales = w.vector(&format!("{fc2}.weight_scale"))?;
+                let out = expanded.swiglu_rotate_linear_int8(
+                    &w2.buffer,
+                    w2.shape[0],
+                    w.linear_precision,
+                    Finish {
+                        scales: Some(&scales),
+                        bias: bias.as_ref(),
+                        ..Finish::default()
+                    },
+                )?;
+                copy_row_bytes(
+                    device,
+                    &out.buffer,
+                    &range.buffer,
+                    c.hidden * 4,
+                    0,
+                    s - start,
+                    count,
+                )?;
+                s += count;
+            }
+            copy_row_bytes(
+                device,
+                &range.buffer,
+                &delta.buffer,
+                c.hidden * 4,
+                0,
+                start,
+                end - start,
+            )?;
+            start = end;
+        }
+        Ok(delta)
     }
 
     /// This rank's heads of a block's attention inputs, projected from the rotated INT8 rows the
@@ -1339,6 +1607,24 @@ impl MetalDit {
                     && !w.contains(&format!("{p}.norm1.bias"))
                     && !w.contains(&format!("{p}.norm2.bias"))
             });
+        if std::env::var_os("MMH3_DEBUG_RESERVE").is_some() {
+            let bad: Vec<String> = (0..c.layers)
+                .filter(|&layer| {
+                    let p = format!("blocks.{layer}");
+                    !(w.is_int8(&format!("{p}.attn.qkv_proj"))
+                        && w.is_int8(&format!("{p}.mlp.fc1"))
+                        && !w.contains(&format!("{p}.norm1.bias"))
+                        && !w.contains(&format!("{p}.norm2.bias")))
+                })
+                .map(|layer| layer.to_string())
+                .collect();
+            eprintln!(
+                "FUSED fit={} linear_precision={:?} shard={} bad_layers={bad:?}",
+                PackedRows::fit(width, w.linear_precision),
+                w.linear_precision,
+                shard.is_some()
+            );
+        }
         let mut pending: Option<(Array, Array)> = None;
         let mut control_injections = 0usize;
         let mut control_wall = std::time::Duration::ZERO;
@@ -1370,8 +1656,15 @@ impl MetalDit {
                 if let Some(updated) = updated {
                     hidden = updated;
                 }
-                let attended = self.attention(
-                    &|name| w.linear_prepacked(&packed, normed.as_ref(), name),
+                // Slab the qkv product: the product then holds one slab's outputs at a
+                // time instead of the whole's, and adapters read the slab's normed rows.
+                let attended = self.attention_with(
+                    &self.weights,
+                    &|name: &str| w.linear_prepacked(&packed, normed.as_ref(), name),
+                    Some(&|name: &str, start: usize, count: usize| {
+                        w.linear_prepacked_rows(&packed, normed.as_ref(), name, start, count)
+                    }),
+                    packed.row_count(),
                     &p,
                     Some(&angles),
                     block_sparse(layer),
@@ -1388,15 +1681,26 @@ impl MetalDit {
                     )
                 })?;
                 hidden = updated.expect("a pass given a delta updates the residual");
-                let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
-                    w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
-                })?;
-                pending = Some((
+                let slab_mlp = w.is_int8(&format!("{p}.mlp.fc2"))
+                    && w.linear_precision == crate::LinearPrecision::Int8;
+                let delta = if slab_mlp {
+                    self.mlp_slabs(
+                        w,
+                        &packed,
+                        normed.as_ref(),
+                        &format!("{p}.mlp.fc1"),
+                        &format!("{p}.mlp.fc2"),
+                        packed.row_count(),
+                    )?
+                } else {
+                    let expanded = profile::measure_synced(self.device(), &profile::MLP_FC1, || {
+                        w.linear_prepacked(&packed, normed.as_ref(), &format!("{p}.mlp.fc1"))
+                    })?;
                     profile::measure_synced(self.device(), &profile::MLP_FC2, || {
                         w.linear_gated(&expanded, &format!("{p}.mlp.fc2"))
-                    })?,
-                    m,
-                ));
+                    })?
+                };
+                pending = Some((delta, m));
             } else {
                 let norm = profile::measure_synced(self.device(), &profile::PRE_ATTN, || {
                     w.norm_modulate(&hidden, &format!("{p}.norm1"), c.norm_eps, (&m, &rows), 0, 1)
@@ -1443,12 +1747,27 @@ impl MetalDit {
                     let m = cw.linear(&time, "adaln_proj.linear")?;
                     let m = m.reshape(m.len() / (6 * width), 6 * width)?;
                     let norm = cw.norm_modulate(&current, "norm1", c.norm_eps, (&m, &rows), 0, 1)?;
-                    let attended = self.attention_with(&cw, &|name| cw.linear(&norm, name),
-                        "", Some(&angles), None)?;
+                    let attended = self.attention_with(
+                        &cw,
+                        &|name| cw.linear(&norm, name),
+                        Some(&|name: &str, start: usize, count: usize| {
+                            cw.linear(&norm.slice(start, count, 0, norm.cols)?, name)
+                        }),
+                        norm.rows,
+                        "",
+                        Some(&angles),
+                        None,
+                    )?;
                     let current = current.add_gated(&attended, &m, &rows, 2)?;
                     let norm = cw.norm_modulate(&current, "norm2", c.norm_eps, (&m, &rows), 3, 4)?;
-                    let expanded = cw.linear(&norm, "mlp.fc1")?;
-                    let mlp = cw.linear_gated(&expanded, "mlp.fc2")?;
+                    let mlp = if cw.is_int8("mlp.fc2")
+                        && cw.linear_precision == crate::LinearPrecision::Int8
+                    {
+                        self.mlp_slabs_from_norm(&cw, &norm, "mlp.fc1", "mlp.fc2", norm.rows)?
+                    } else {
+                        let expanded = cw.linear(&norm, "mlp.fc1")?;
+                        cw.linear_gated(&expanded, "mlp.fc2")?
+                    };
                     let current = current.add_gated(&mlp, &m, &rows, 5)?;
                     // The normal projection includes the after_proj bias.
                     let skip = cw.linear(&current, "after_proj")?;

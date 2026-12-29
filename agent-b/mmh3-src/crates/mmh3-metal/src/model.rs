@@ -398,7 +398,7 @@ impl Weights {
     }
 
     /// A tensor on the device, whether it stays there or its unit was brought for this call.
-    fn weight(&self, name: &str) -> Result<Weight> {
+    pub(crate) fn weight(&self, name: &str) -> Result<Weight> {
         if let Some(weight) = self.tensors.get(name) {
             return Ok(weight.clone());
         }
@@ -649,6 +649,10 @@ impl Weights {
 
     /// Whether a layer carries an adapter whose down projection reads the layer's input as it
     /// is, rather than the rows its product reads.
+    pub(crate) fn has_adapter(&self, name: &str) -> bool {
+        self.adapters.contains_key(name)
+    }
+
     pub fn adapter_reads_rows(&self, name: &str) -> bool {
         matches!(
             self.adapters.get(name),
@@ -725,6 +729,89 @@ impl Weights {
                 lora,
                 swiglu: false,
             },
+        )
+    }
+
+    /// `linear_prepacked` for one row range of the packed rows: the INT8 product reads the
+    /// packed input from `row_start` and writes only `row_count` rows, so a layer's product
+    /// can be built slab by slab and assembled in place. An adapter's down projection reads
+    /// `normed`, the same rows before their rotation, sliced to the range.
+    pub(crate) fn linear_prepacked_rows(
+        &self,
+        packed: &crate::ops::PackedRows,
+        normed: Option<&Array>,
+        name: &str,
+        row_start: usize,
+        row_count: usize,
+    ) -> Result<Array> {
+        let w = self.weight(&format!("{name}.weight"))?;
+        if w.dtype != DType::I8 {
+            return Err(Error::new(format!(
+                "{name}: packed rows reach INT8 layers only"
+            )));
+        }
+        let bias = format!("{name}.bias");
+        let bias = if self.contains(&bias) {
+            Some(self.vector(&bias)?)
+        } else {
+            None
+        };
+        let (addend, lora) = match (self.adapters.get(name), normed) {
+            (None, _) => (None, None),
+            (
+                Some(Adapter::Fp16 {
+                    up,
+                    rank,
+                    rotated: Some(rotated),
+                    ..
+                }),
+                _,
+            ) => {
+                let (down, scales) = rotated.as_weight()?;
+                let finish = Finish {
+                    scales: Some(&scales),
+                    ..Finish::default()
+                };
+                (
+                    None,
+                    Some(Lora {
+                        mid: packed.product_rows(down, *rank, finish, row_start, row_count)?,
+                        up,
+                    }),
+                )
+            }
+            (Some(Adapter::Fp16 { down, up, rank, .. }), Some(x)) => (
+                None,
+                Some(Lora {
+                    mid: x
+                        .slice(row_start, row_count, 0, x.cols)?
+                        .linear_half(down, *rank)?,
+                    up,
+                }),
+            ),
+            (Some(adapter), Some(x)) => (
+                Some(adapter.apply(&x.slice(row_start, row_count, 0, x.cols)?)?),
+                None,
+            ),
+            (Some(_), None) => {
+                return Err(Error::new(format!(
+                    "{name}: an adapter needs the rows before their rotation"
+                )));
+            }
+        };
+        let scales = self.vector(&format!("{name}.weight_scale"))?;
+        packed.product_rows(
+            &w.buffer,
+            w.shape[0],
+            Finish {
+                scales: Some(&scales),
+                bias: bias.as_ref(),
+                addend,
+                lora,
+                swiglu: false,
+            },
+            row_start,
+            row_count,
         )
     }
 

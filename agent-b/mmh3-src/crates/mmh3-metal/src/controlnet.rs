@@ -157,19 +157,44 @@ pub fn begin(
         || segments.iter().filter(|segment| segment.kind == SegmentKind::Video).count() != 1 {
         return Err(Error::new("incompatible ControlNet branch inputs".into()));
     }
-    let parts = segments.iter().map(|segment| {
+    // One segment at a time: the branch projection is row-wise, so each segment's
+    // part is projected into a reused branch scratch and added to the hidden rows
+    // of one accumulator, keeping only the accumulator, one part and one branch
+    // live instead of parts, bias outputs, chunk results and a final concat.
+    let out = Array::empty(hidden.device(), hidden.rows, h)?;
+    let mut part_scratch: Option<Array> = None;
+    let mut branch_scratch: Option<Array> = None;
+    for segment in segments {
         let rows = segment.len();
-        match segment.kind {
-            SegmentKind::Video if projected_video.shape() == [rows, h] => Ok(projected_video.clone()),
-            SegmentKind::Video => Err(Error::new("ControlNet video projection shape mismatch".into())),
-            SegmentKind::KeyframeVideo(_) | SegmentKind::ReferenceVideo(_) => {
-                Array::zeros(hidden.device(), rows, h)?.add(input_bias)
-            }
-            _ => hidden.slice(segment.start, rows, 0, h),
+        if branch_scratch.as_ref().is_none_or(|b| b.shape() != [rows, h]) {
+            branch_scratch = Some(Array::empty(hidden.device(), rows, h)?);
         }
-    }).collect::<Result<Vec<_>>>()?;
-    let branch = Array::concat(&parts, false)?.linear(before_weight)?.add(before_bias)?;
-    hidden.add(&branch)
+        let branch = branch_scratch.as_ref().unwrap();
+        match segment.kind {
+            SegmentKind::Video if projected_video.shape() == [rows, h] => {
+                projected_video.linear_into(before_weight, branch, 0)?;
+            }
+            SegmentKind::Video => {
+                return Err(Error::new("ControlNet video projection shape mismatch".into()));
+            }
+            SegmentKind::KeyframeVideo(_) | SegmentKind::ReferenceVideo(_) => {
+                let part = Array::zeros(hidden.device(), rows, h)?;
+                part.add_row_vec_into(input_bias)?;
+                part.linear_into(before_weight, branch, 0)?;
+            }
+            _ => {
+                if part_scratch.as_ref().is_none_or(|p| p.shape() != [rows, h]) {
+                    part_scratch = Some(Array::empty(hidden.device(), rows, h)?);
+                }
+                let part = part_scratch.as_ref().unwrap();
+                hidden.slice_into(segment.start, rows, 0, h, part)?;
+                part.linear_into(before_weight, branch, 0)?;
+            }
+        }
+        branch.add_row_vec_into(before_bias)?;
+        hidden.add_offset(branch, &out, segment.start)?;
+    }
+    Ok(out)
 }
 
 /// Add the output projection of a ControlNet block to an already-computed base DiT block.

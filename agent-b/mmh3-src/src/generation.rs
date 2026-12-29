@@ -1293,7 +1293,12 @@ pub(crate) fn sample_video(
                             } else if let Some(control) = &pose_control {
                                 let pose = pose_request.as_ref().ok_or("missing Pose request")?;
                                 pose.guard(options)?;
-                                prepared.forward_controlled(&inputs, control)?
+                                // Pose only: let the least-used resident model go and retry the
+                                // step when the ControlNet canvas does not fit, instead of
+                                // failing the whole run at the first step.
+                                crate::resident::with_room(|| {
+                                    Ok(prepared.forward_controlled(&inputs, control)?)
+                                })?
                             } else {
                                 prepared.forward(&inputs, &[], step_sparse.as_ref())?
                             }

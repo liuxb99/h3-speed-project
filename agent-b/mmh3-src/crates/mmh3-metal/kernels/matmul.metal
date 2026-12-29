@@ -659,6 +659,12 @@ void int8_product(device int8_t *a, device int8_t *b, device float *c, device co
     constexpr int GROUP_COLUMNS = PRODUCT_TILE / PRODUCT_GROUP_COLS;
     const int M = p[0], N = p[1], K = p[2], rank = p[4];
     const uint flags = p[3];
+    // p[6] is the first row of the whole input this slab starts at; the slab's own rows,
+    // columns and scales all count from it, so a product of one row range writes into the
+    // same output array as a product of the whole.
+    const int ro = int(p[6]);
+    a += ro * K;
+    scales += ro;
     const int tiles = (N + PRODUCT_TILE - 1) / PRODUCT_TILE;
     const int row_tiles = (M + PRODUCT_TILE - 1) / PRODUCT_TILE, BAND = max(int(p[5]), 1);
     const int band = g / (BAND * tiles), in_band = g % (BAND * tiles);
