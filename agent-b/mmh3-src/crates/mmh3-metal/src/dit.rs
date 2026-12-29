@@ -721,7 +721,11 @@ impl MetalDit {
         let c = &self.config;
         let device = self.device();
         let inner = c.heads * c.head_dim;
-        let slab = 512.min(total_rows);
+        let slab = std::env::var("MMH3_POSE_SLAB_ROWS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(512)
+            .clamp(1, total_rows);
         // Drain the native pool first: idle pooled buffers count against the limit and
         // otherwise fill the headroom the sampling slabs need.
         let _ = device.release_idle();
@@ -820,7 +824,11 @@ impl MetalDit {
     ) -> Result<Array> {
         let c = &self.config;
         let device = self.device();
-        let slab = 256.min(total_rows);
+        let slab = std::env::var("MMH3_POSE_SLAB_ROWS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(256)
+            .clamp(1, total_rows);
         let _ = device.release_idle();
         // Build the delta range by range and join each range as it is made, so the
         // peak holds one range beside the packed rows rather than every range at once.
@@ -889,7 +897,11 @@ impl MetalDit {
     ) -> Result<Array> {
         let c = &self.config;
         let device = self.device();
-        let slab = 128.min(total_rows);
+        let slab = std::env::var("MMH3_POSE_SLAB_ROWS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(128)
+            .clamp(1, total_rows);
         let _ = device.release_idle();
         // Build the delta range by range and join each range as it is made, so the
         // peak holds one range beside the norm rather than every range at once.
