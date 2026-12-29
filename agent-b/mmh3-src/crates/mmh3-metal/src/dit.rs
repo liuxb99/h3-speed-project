@@ -653,12 +653,15 @@ impl MetalDit {
                 c.head_dim
             );
         }
-        if let (Some(project_rows), None) = (project_rows, sparse) {
+        if std::env::var_os("MMH3_POSE_NO_SLAB").is_none()
+            && project_rows.is_some()
+            && sparse.is_none()
+        {
             let half = attends_in_half(self.device(), weights.attention_precision, c.head_dim);
             if half && c.head_dim == 128 {
                 let attended = self.attention_slabs(
                     weights,
-                    project_rows,
+                    project_rows.unwrap(),
                     &name,
                     angles,
                     total_rows,
@@ -764,7 +767,12 @@ impl MetalDit {
         let mut whole = Array::empty(device, total_rows, c.hidden)?;
         let mut start = 0;
         while start < total_rows {
-            let end = (start + 4096).min(total_rows);
+            let end = (start + std::env::var("MMH3_POSE_RANGE_ROWS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(4096)
+                .max(1)
+                .min(total_rows - start)).min(total_rows);
             let mut range = Array::empty(device, end - start, c.hidden)?;
             let mut s = start;
             while s < end {
@@ -835,7 +843,12 @@ impl MetalDit {
         let mut delta = Array::empty(device, total_rows, c.hidden)?;
         let mut start = 0;
         while start < total_rows {
-            let end = (start + 4096).min(total_rows);
+            let end = (start + std::env::var("MMH3_POSE_RANGE_ROWS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(4096)
+                .max(1)
+                .min(total_rows - start)).min(total_rows);
             let mut range = Array::empty(device, end - start, c.hidden)?;
             let mut s = start;
             while s < end {
@@ -908,7 +921,12 @@ impl MetalDit {
         let mut delta = Array::empty(device, total_rows, c.hidden)?;
         let mut start = 0;
         while start < total_rows {
-            let end = (start + 4096).min(total_rows);
+            let end = (start + std::env::var("MMH3_POSE_RANGE_ROWS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(4096)
+                .max(1)
+                .min(total_rows - start)).min(total_rows);
             let mut range = Array::empty(device, end - start, c.hidden)?;
             let mut s = start;
             while s < end {
@@ -1693,7 +1711,8 @@ impl MetalDit {
                     )
                 })?;
                 hidden = updated.expect("a pass given a delta updates the residual");
-                let slab_mlp = w.is_int8(&format!("{p}.mlp.fc2"))
+                let slab_mlp = std::env::var_os("MMH3_POSE_NO_SLAB").is_none()
+                    && w.is_int8(&format!("{p}.mlp.fc2"))
                     && w.linear_precision == crate::LinearPrecision::Int8;
                 let delta = if slab_mlp {
                     self.mlp_slabs(
@@ -1772,7 +1791,8 @@ impl MetalDit {
                     )?;
                     let current = current.add_gated(&attended, &m, &rows, 2)?;
                     let norm = cw.norm_modulate(&current, "norm2", c.norm_eps, (&m, &rows), 3, 4)?;
-                    let mlp = if cw.is_int8("mlp.fc2")
+                    let mlp = if std::env::var_os("MMH3_POSE_NO_SLAB").is_none()
+                        && cw.is_int8("mlp.fc2")
                         && cw.linear_precision == crate::LinearPrecision::Int8
                     {
                         self.mlp_slabs_from_norm(&cw, &norm, "mlp.fc1", "mlp.fc2", norm.rows)?

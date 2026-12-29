@@ -646,10 +646,13 @@ impl<'a> PoseRequest<'a> {
         let required = |name| options.get(name).copied().ok_or_else(|| format!("--{name} is required for experimental Pose"));
         let video = Path::new(required("pose-control")?);
         let checkpoint = Path::new(required("pose-controlnet")?);
-        if options.get("attention").copied() != Some("dense")
+        let attention = options.get("attention").copied();
+        let sol_ok = attention == Some("sol")
+            && options.get("sparse-start").copied().is_some();
+        if attention != Some("dense") && !sol_ok
             || ["worker", "local-worker", "devices", "dwd", "draft-steps"].into_iter().any(|name| options.contains_key(name))
         {
-            return Err("experimental Metal Pose requires explicit --attention dense, no workers, DWD or draft steps".into());
+            return Err("experimental Metal Pose requires explicit --attention dense (or sol with --sparse-start 0), no workers, DWD or draft steps".into());
         }
         let time = [option_float(options, "pose-strength", 1.0)?, option_float(options, "pose-start", 0.0)?, option_float(options, "pose-end", 1.0)?];
         let [strength, start, end] = time;
