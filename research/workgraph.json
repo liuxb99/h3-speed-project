@@ -1,0 +1,104 @@
+{
+ "schema": "workgraph-v1",
+ "updated": "2026-12-29T09:59:01+08:00",
+ "master_goal": {
+  "text": "Mac Studio 上一套原生 H3 程式（同 mmh3 執行檔）完成生圖（同模型 still）、生視頻（Streaming v1.0）、圖片生視頻、骨架驅動視頻，並供 TELA、ONE、VideoCode 正式調用。",
+  "acceptance": [
+   "同程式同 DiT：video→still→video 解碼幀與音訊逐位元一致（container 容許 1 byte 差距）",
+   "Streaming v1.0 五類 QC 保持凍結配方不變",
+   "Pose 單人/雙人/多人真實 MP4：骨架動作正確、身份穩定、無明顯鬼影",
+   "三種能力 PASS/PARTIAL/FAIL 由實測決定，不以 rc=0 代替"
+  ]
+ },
+ "stage_goal": {
+  "text": "同模型生圖（still）與 Pose 低記憶體適配的 Mac 真機驗收；不動 Streaming v1.0 視頻核心。",
+  "focus": [
+   "still 512x512 piH3 2-step：7.25 s，frame 0 PNG 實測通過",
+   "Pose budget 2.6 + rgb 1664/block 1536：72.48 s 進入 steps，未寫出 MP4（guard 邊際）"
+  ]
+ },
+ "todos": [
+  {
+   "id": "QC-01",
+   "title": "Streaming v1.0 五類 QC（美女/江南/單人/雙人/i2v）",
+   "status": "done",
+   "evidence": "docs/streaming_qc_20261229.md, commit 22d97d6"
+  },
+  {
+   "id": "QC-02",
+   "title": "Tag streaming-v1.0-20261229 固化並合併主線",
+   "status": "done",
+   "evidence": "phase3/main 3d09fe5"
+  },
+  {
+   "id": "UN-01",
+   "title": "統一入口 mmh3_unified.py（t2v/i2v/pose/t2i/batch）",
+   "status": "done",
+   "evidence": "AI-Movies-go a941bf0"
+  },
+  {
+   "id": "ST-01",
+   "title": "同模型 still：frames=1 + video DiT + video VAE（piH3 2-step）",
+   "status": "done",
+   "evidence": "7.25 s, 512x512 PNG, frame0 hash dc94bfba…"
+  },
+  {
+   "id": "ST-02",
+   "title": "video→still→video 逐位元驗收",
+   "status": "done",
+   "evidence": "A/B 5 幀解碼 + AAC 逐位元一致；MP4 container 僅 1 byte 差"
+  },
+  {
+   "id": "UN-02",
+   "title": "統一入口 t2i 改走 still 路徑並實測",
+   "status": "done",
+   "evidence": "t2i via mmh3_unified rc=0 out=/Users/cyliu99/Library/Mac-H3-Streaming-QC/09_unified_still.png bytes=213536",
+   "last_run": "2026-12-29T09:59:01+08:00"
+  },
+  {
+   "id": "PO-01",
+   "title": "Pose 低記憶體適配：budget 2.6 retry，寫出 06_pose_solo_smoke.mp4",
+   "status": "pending",
+   "evidence": "guard free 13.6–17.2 GiB vs required 13.3–17.4 GiB"
+  },
+  {
+   "id": "PO-02",
+   "title": "Pose 雙人/多人（duo_pose / 5 人）整合驗收",
+   "status": "pending",
+   "evidence": "lowmem_bench_20261228/duo_pose_pih3_124f.mp4 已存在"
+  },
+  {
+   "id": "WG-01",
+   "title": "WorkGraph 持久化 + 30 分鐘研究反思匯報（11 段格式）",
+   "status": "running",
+   "evidence": "本檔案 + autonomous_cycle.py"
+  }
+ ],
+ "hypotheses": [
+  "Pose guard 邊際失敗源於 Strata 常駐壓低 physical_free；budget 2.4 或錯開 Strata 峰值時段可通過第二道 veto。",
+  "still 路徑用 fl2va + piH3 2-step 比 ref2va 20-step 快（7.25s vs 19.71s）且同模型。",
+  "Pose decode 75.4s 為主要耗時，DiT steps 僅數十秒；優化 decode 可把 pose 總時降至 ~90s。"
+ ],
+ "decisions": [
+  {
+   "date": "2026-12-29",
+   "text": "同模型生圖不走獨立 image DiT/VAE：用 generate --frames 1 + video DiT + video VAE（Debian image-vae=off 模式移植）。"
+  },
+  {
+   "date": "2026-12-29",
+   "text": "Streaming v1.0 視頻核心永久凍結；pose/t2i 獨立參數，不回寫凍結配方。"
+  },
+  {
+   "date": "2026-12-29",
+   "text": "30 分鐘匯報改為 11 段研究反思格式，WorkGraph 為唯一狀態源；任務完成即更新 todo，不等使用者。"
+  }
+ ],
+ "failures": [
+  "mmh3 image --dit fl2va/ref2va：'image needs the DiT of MiniMax H3 Image'（兩 checkpoint 皆有 audio layers）",
+  "Pose budget 10：BLOCKED_SAFETY free 17.47 < required 24.93 GiB",
+  "Pose budget 2.5：285212672 bytes past limit；budget 2.6 進入 steps 後 72.48s 未寫出 MP4"
+ ],
+ "next_round": {
+  "focus": "PO-01 Pose budget 2.6 retry（錯開 Strata 峰值）→ PO-02 雙人/多人 → UN-02 統一入口實測 → 固化 + 推送 Git"
+ }
+}
