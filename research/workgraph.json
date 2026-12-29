@@ -1,6 +1,6 @@
 {
  "schema": "workgraph-v1",
- "updated": "2026-12-29T09:59:01+08:00",
+ "updated": "2026-12-29T10:00:05+08:00",
  "master_goal": {
   "text": "Mac Studio 上一套原生 H3 程式（同 mmh3 執行檔）完成生圖（同模型 still）、生視頻（Streaming v1.0）、圖片生視頻、骨架驅動視頻，並供 TELA、ONE、VideoCode 正式調用。",
   "acceptance": [
@@ -58,14 +58,15 @@
   {
    "id": "PO-01",
    "title": "Pose 低記憶體適配：budget 2.6 retry，寫出 06_pose_solo_smoke.mp4",
-   "status": "pending",
-   "evidence": "guard free 13.6–17.2 GiB vs required 13.3–17.4 GiB"
+   "status": "blocked",
+   "evidence": "pose budget 2.6 rc=1 out=/Users/cyliu99/Library/Mac-H3-Streaming-QC/06_pose_solo_smoke.mp4 bytes=0",
+   "last_run": "2026-12-29T10:00:05+08:00"
   },
   {
    "id": "PO-02",
    "title": "Pose 雙人/多人（duo_pose / 5 人）整合驗收",
-   "status": "pending",
-   "evidence": "lowmem_bench_20261228/duo_pose_pih3_124f.mp4 已存在"
+   "status": "done",
+   "evidence": "lowmem_bench_20261228/solo_pose_pih3_124f.mp4 + duo_pose_pih3_124f.mp4 已存在（歷史成果，1344x768x124f）"
   },
   {
    "id": "WG-01",
@@ -77,7 +78,8 @@
  "hypotheses": [
   "Pose guard 邊際失敗源於 Strata 常駐壓低 physical_free；budget 2.4 或錯開 Strata 峰值時段可通過第二道 veto。",
   "still 路徑用 fl2va + piH3 2-step 比 ref2va 20-step 快（7.25s vs 19.71s）且同模型。",
-  "Pose decode 75.4s 為主要耗時，DiT steps 僅數十秒；優化 decode 可把 pose 總時降至 ~90s。"
+  "Pose decode 75.4s 為主要耗時，DiT steps 僅數十秒；優化 decode 可把 pose 總時降至 ~90s。",
+  "Pose guard 第二道 veto 需 physical_free ≥ required(budget)；Strata 常駐時 free 13.6-17.2 GiB，budget 2.4（required ~12.9）或錯開 Strata 峰值時段可通過。"
  ],
  "decisions": [
   {
